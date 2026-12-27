@@ -1,0 +1,755 @@
+@font-face {
+  font-family: Fraunces;
+  src: url('@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2');
+}
+@font-face {
+  font-family: DM;
+  src: url('@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2');
+}
+:root {
+  --ink: #f8eacf;
+  --paper: #0b1c30fa;
+  --red: #ee7657;
+  --shadow: 0 8px 24px #020b1944, 0 2px 4px #020b1933;
+  --gap: clamp(22px, 3.25vw, 72px);
+  font:
+    16px DM,
+    'Hiragino Sans',
+    sans-serif;
+  color: var(--ink);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  height: 100dvh;
+  background: radial-gradient(ellipse at 46% 51%, #23617a 0%, #184c6b 34%, #123553 65%, #091b34 100%);
+  overflow: hidden;
+}
+#world,
+#interface {
+  position: fixed;
+  inset: 0;
+  user-select: none;
+}
+body:before,
+body:after {
+  content: '';
+  position: fixed;
+  inset: -30px;
+  pointer-events: none;
+}
+body:before {
+  background: url('/tide.svg') repeat center / 590px auto;
+  animation: tide 14s ease-in-out infinite alternate;
+}
+body:after {
+  background: url('/grain.svg') repeat 0 0 / 190px;
+  z-index: 3;
+  opacity: 0.048;
+}
+@keyframes tide {
+  to {
+    transform: translate(13px, -3px);
+    opacity: 0.65;
+  }
+}
+canvas.boats {
+  z-index: 0;
+  pointer-events: none;
+}
+canvas {
+  cursor: grab;
+  touch-action: none;
+  position: absolute;
+  z-index: 1;
+}
+canvas:active {
+  cursor: grabbing;
+}
+.inset {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px dashed #d3c6a687;
+  translate: -50% -50%;
+  background: #07173536;
+}
+#interface,
+.north {
+  pointer-events: none;
+}
+button,
+select,
+input,
+.card,
+nav,
+.controls {
+  pointer-events: auto;
+}
+header,
+.brand,
+nav,
+aside,
+button,
+.between,
+.actions,
+.picker,
+.detail,
+.how,
+label {
+  display: flex;
+  align-items: center;
+}
+header {
+  justify-content: space-between;
+  position: absolute;
+  top: 3.6vh;
+  left: var(--gap);
+  right: var(--gap);
+}
+.brand {
+  font: 450 32px Fraunces;
+  text-transform: uppercase;
+  letter-spacing: 0.145em;
+  gap: 10px;
+}
+.brand img {
+  width: 38px;
+}
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button {
+  justify-content: center;
+  border: none;
+  background: none;
+  gap: 9px;
+  font-weight: 600;
+  font-size: 15px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 2px;
+  transition:
+    background 0.16s,
+    transform 0.16s;
+}
+button:hover {
+  background: #d8def015;
+}
+button:active {
+  transform: scale(0.96);
+}
+svg {
+  flex-shrink: 0;
+}
+.controls,
+.card,
+dialog {
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  border: 1px solid #d2b68478;
+}
+nav {
+  gap: 25px;
+  margin-left: clamp(26px, 4.5vw, 96px);
+  margin-right: auto;
+}
+nav button {
+  padding: 0 2px;
+  font-weight: 500;
+  letter-spacing: 0.045em;
+  position: relative;
+  color: #c1cdd8;
+}
+nav button.active {
+  color: #ffdfaa;
+}
+nav button.active:after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  background: #e26848;
+}
+.primary {
+  color: #fff1d2;
+  background: #ac4834;
+}
+.primary:hover {
+  background: #c4573d;
+}
+aside {
+  gap: 10px;
+}
+aside button {
+  height: 42px;
+}
+aside button:last-child {
+  border-left: 1px solid #ebdab752;
+  width: 44px;
+  padding: 0;
+}
+aside button:last-child svg {
+  width: 21px;
+  height: 21px;
+}
+aside button:first-child svg:last-child,
+.picker svg:last-child {
+  width: 15px;
+}
+.card {
+  position: absolute;
+  left: var(--gap);
+  top: clamp(105px, 15.5vh, 210px);
+  width: clamp(310px, 25vw, 388px);
+  padding: 26px 28px;
+  border-radius: 2px;
+  outline: 1px solid #d1b68335;
+  outline-offset: -6px;
+}
+.between,
+label {
+  justify-content: space-between;
+}
+.picker {
+  padding: 0;
+  min-height: 22px;
+  gap: 8px;
+  font-weight: 500;
+  color: #edc794;
+  letter-spacing: 0.03em;
+}
+.picker svg:first-child {
+  color: var(--red);
+  stroke-width: 2.4;
+}
+.counter {
+  font-size: 14px;
+  font-weight: 700;
+}
+.counter span {
+  color: #b8bfc4;
+  font-weight: 500;
+}
+.track {
+  margin: 17px 0 26px;
+  background: #b9af9270;
+  border-radius: 2px;
+  height: 2px;
+  overflow: hidden;
+}
+.track div {
+  height: 100%;
+  background: var(--red);
+}
+.prompt {
+  font-size: 16px;
+  font-weight: 500;
+  color: #c7d1d5;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1,
+h2 {
+  font-family: Fraunces, 'Hiragino Mincho ProN', serif;
+  font-weight: 410;
+}
+h1 {
+  font-size: clamp(43px, 3.85vw, 62px);
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+  margin: 6px 0 10px;
+  overflow-wrap: anywhere;
+}
+h1.long {
+  font-size: 34px;
+}
+:lang(ja) h1 {
+  font-size: 37px;
+  letter-spacing: 0;
+}
+rt {
+  font:
+    500 0.36em DM,
+    sans-serif;
+}
+p {
+  font-size: 15px;
+  line-height: 1.6;
+  margin-top: 12px;
+}
+.success,
+.detail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.detail {
+  margin-top: 15px;
+  font-size: 14px;
+}
+.success {
+  color: #8edac7;
+}
+.actions {
+  gap: 12px;
+  margin-top: 26px;
+}
+.actions button {
+  flex: 1;
+  border: 1px solid #bda98777;
+  min-height: 44px;
+}
+.actions button[data-action='hint'] svg {
+  color: var(--red);
+}
+.actions button:not(.primary):hover {
+  border-color: #edb77c;
+  background: #e6965522;
+}
+.flag,
+.shape {
+  display: block;
+  margin: 14px auto 0;
+  width: 56%;
+  height: 98px;
+  object-fit: contain;
+  color: #498566;
+}
+.controls {
+  position: absolute;
+  bottom: var(--gap);
+  right: var(--gap);
+  padding: 4px;
+  border-radius: 2px;
+}
+.controls button {
+  padding: 0;
+  width: 42px;
+  height: 42px;
+}
+.controls button:last-child {
+  border-top: 1px solid #e0d1a65c;
+  border-radius: 2px;
+}
+.controls svg {
+  width: 21px;
+  height: 21px;
+}
+.how {
+  position: absolute;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  gap: 10px;
+  font-weight: 500;
+  color: #a2bbcb;
+}
+.north {
+  position: absolute;
+  bottom: calc(var(--gap) + 160px);
+  right: calc(var(--gap) + 5px);
+  text-align: center;
+  transform: rotate(var(--north));
+  color: #ee865f;
+}
+.north strong {
+  font-size: 13px;
+}
+.north svg {
+  display: block;
+  width: 40px;
+}
+dialog {
+  color: inherit;
+  border: none;
+  border-radius: 2px;
+  padding: 24px;
+  width: min(92vw, 360px);
+}
+dialog::backdrop {
+  background: #0f344456;
+  backdrop-filter: blur(4px);
+}
+dialog .between {
+  margin-bottom: 14px;
+}
+dialog > button,
+label {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 12px;
+  gap: 14px;
+}
+dialog > button svg:nth-child(2) {
+  margin-left: auto;
+}
+label {
+  justify-content: space-between;
+  padding: 12px 0;
+}
+select {
+  background: #10253c;
+  color-scheme: dark;
+  padding: 6px;
+  border-radius: 2px;
+  border: 1px solid #e6d1a777;
+  max-width: 64%;
+}
+input {
+  accent-color: var(--ink);
+  width: 20px;
+  height: 20px;
+}
+dialog .primary {
+  margin: 20px 0;
+  justify-content: center;
+}
+small,
+a {
+  color: #b8c9d2;
+}
+@media (max-width: 1150px), (max-height: 760px) {
+  :root {
+    --gap: 16px;
+  }
+  .brand {
+    font-size: 23px;
+    gap: 6px;
+    letter-spacing: 0.1em;
+  }
+  .brand img {
+    width: 31px;
+  }
+  header {
+    top: 15px;
+  }
+  .card {
+    padding: 17px;
+    top: 80px;
+    width: 250px;
+    border-radius: 2px;
+  }
+  .track {
+    margin: 10px 0 14px;
+  }
+  .actions {
+    margin-top: 14px;
+  }
+  .actions button {
+    min-height: 36px;
+    padding: 0 8px;
+    font-size: 14px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  h1,
+  :lang(ja) h1 {
+    font-size: 32px;
+  }
+  h1.long {
+    font-size: 25px;
+  }
+  .how {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  #world {
+    top: 52px;
+    bottom: clamp(198px, 29dvh, 240px);
+  }
+  .card {
+    bottom: var(--gap);
+    top: auto;
+    width: calc(100% - 32px);
+    max-height: clamp(182px, 29dvh - 16px, 224px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .card:has(.clue) {
+    padding: 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+  }
+  .card > .between,
+  .card > .track {
+    grid-column: 1/-1;
+  }
+  .clue + .actions {
+    margin: 0;
+    align-self: end;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .actions button {
+    min-height: 34px;
+  }
+
+  .prompt,
+  p {
+    font-size: 14px;
+  }
+  .flag,
+  .shape {
+    margin: 6px 0;
+  }
+  .flag {
+    height: 58px;
+    width: 95px;
+  }
+  nav {
+    margin: 0;
+    gap: 1px;
+    padding: 2px;
+  }
+  nav button,
+  aside button {
+    font-size: 0;
+    gap: 0;
+    min-height: 36px;
+    width: 37px;
+    height: 36px;
+    padding: 0;
+  }
+  aside {
+    gap: 5px;
+  }
+  aside button:last-child {
+    width: 36px;
+  }
+  aside button:first-child svg:last-child {
+    display: none;
+  }
+  .controls {
+    bottom: auto;
+    top: 78px;
+    left: 16px;
+    right: auto;
+    padding: 2px;
+  }
+  .controls button {
+    width: 32px;
+    min-height: 32px;
+    height: 32px;
+  }
+  .north {
+    display: none;
+  }
+  .clue h1 {
+    margin-bottom: 0;
+  }
+  .clue p {
+    margin-top: 5px;
+    line-height: 1.35;
+  }
+  .clue h1.long {
+    font-size: 22px;
+  }
+  .track {
+    margin: 9px 0 11px;
+  }
+  .clue + .actions button {
+    min-width: 86px;
+  }
+  .card:has(.detail) {
+    max-height: 34dvh;
+  }
+  .detail {
+    margin-top: 8px;
+  }
+  .shape {
+    height: 86px;
+    width: min(100%, 142px);
+  }
+}
+.ocean {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ocean i {
+  position: absolute;
+  translate: -50% -50%;
+  font:
+    italic 500 clamp(14px, 1.25vw, 22px) Georgia,
+    serif;
+  letter-spacing: 0.18em;
+  color: #d1dcdaab;
+}
+.ocean i:first-child {
+  left: 46%;
+  top: 40%;
+}
+.ocean i:nth-child(2) {
+  left: 84%;
+  top: 60%;
+}
+.ocean i:first-child:after {
+  content: 'Sea of Japan';
+}
+.ocean i:nth-child(2):after {
+  content: 'Pacific Ocean';
+}
+:lang(ja) .ocean i:first-child:after {
+  content: '日本海';
+}
+:lang(ja) .ocean i:nth-child(2):after {
+  content: '太平洋';
+}
+@media (max-width: 990px) {
+  .ocean i {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.pin {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  width: 24px;
+  height: 24px;
+  background: var(--red);
+  border: 3px solid white;
+  transform: translate(-50%, -120%) rotate(45deg);
+  border-radius: 50% 50% 0 50%;
+  box-shadow: 1px 2px 6px #203e4766;
+  animation: pop 0.32s ease-out;
+}
+.pin.right {
+  background: #138c71;
+}
+.pin::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: white;
+}
+@keyframes pop {
+  from {
+    transform: translate(-50%, -220%) rotate(45deg);
+    opacity: 0;
+  }
+  70% {
+    transform: translate(-50%, -100%) rotate(45deg);
+  }
+}
+@media (max-width: 360px) {
+  .brand {
+    font-size: 18px;
+  }
+  .brand img {
+    width: 25px;
+  }
+  aside {
+    gap: 2px;
+  }
+  .actions button {
+    font-size: 13px;
+  }
+}
+@media (min-width: 641px) and (max-height: 540px) {
+  .card {
+    max-height: calc(100dvh - 98px);
+    overflow: auto;
+  }
+}
+.enter,
+.clue p,
+dialog[open] {
+  animation: enter 0.26s ease-out;
+}
+@keyframes enter {
+  from {
+    transform: translateY(6px);
+    opacity: 0.25;
+  }
+}
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid #ffdfaa;
+  outline-offset: 2px;
+}
+select:disabled {
+  opacity: 0.75;
+  cursor: default;
+}
+canvas:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -4px;
+}
+@media (max-width: 640px) and (max-height: 700px) {
+  .clue h1,
+  :lang(ja) .clue h1 {
+    font-size: 25px;
+  }
+  .clue h1.long {
+    font-size: 18px;
+  }
+  .prompt,
+  .clue p {
+    font-size: 12px;
+  }
+}
+
+#interface {
+  z-index: 2;
+}
+#interface:before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: clamp(110px, 16vh, 150px);
+  background: linear-gradient(#07182ef7, #081a30b3 56%, transparent);
+  opacity: 0;
+}
+#interface:before,
+.how,
+.north {
+  transition: opacity 0.25s;
+}
+.moved + #interface:before {
+  opacity: 1;
+}
+.moved + #interface .how {
+  opacity: 0;
+}
+.moved + #interface .north {
+  filter: drop-shadow(0 1px 2px #061424);
+}
+#world.ready canvas {
+  animation: rise 0.55s ease-out;
+}
+@keyframes rise {
+  from {
+    opacity: 0.1;
+    transform: translateY(6px);
+  }
+}
+@media (min-aspect-ratio: 19/10) {
+  .ocean i:nth-child(2) {
+    top: 65%;
+  }
+}

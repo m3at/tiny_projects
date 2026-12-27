@@ -1,0 +1,23 @@
+Map credits / 地図の出典
+
+Prefectural boundaries (geo.json)
+国土地理院「地球地図日本」を加工して作成
+Geospatial Information Authority of Japan, Global Map Japan, via dataofjapan/land.
+Simplified geometry with selected islands omitted for the game.
+https://www.gsi.go.jp/kankyochiri/gm_jpn.html
+https://github.com/dataofjapan/land
+GSI terms and Public Data License 1.0
+https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html
+https://www.digital.go.jp/resources/open_data/public_data_license_v1.0
+
+Elevation (geo.png)
+Mapzen Terrain Tiles via AWS Open Data. SRTM terrain data courtesy of the
+U.S. Geological Survey. Global ETOPO1 terrain data from the U.S. National
+Oceanic and Atmospheric Administration. Reprojected and resampled from
+Terrarium zoom 8 with negative heights set to zero.
+https://registry.opendata.aws/terrain-tiles/
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+The 2048 × 2048 grayscale texture spans 122°–146° E and 24°–46° N.
+Rows run north to south. Each gray level represents 16 meters.
+The game exaggerates relief. Use the map for play only.
