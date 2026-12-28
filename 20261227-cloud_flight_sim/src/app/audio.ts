@@ -122,6 +122,8 @@ type Voices = Partial<Record<Voice, Vec3>>;
 
 const BED_NAMES = Object.keys(BEDS) as (keyof Ambience)[];
 
+/** How much of an engine's overtones a small speaker gets on top. */
+const BUZZ = 2.5;
 /** Of thunder up close. */
 const LOUDNESS = 1.1;
 /** Of the hardest landing on water, and the speed in m/s that makes one. */
@@ -295,6 +297,10 @@ function createGraph() {
   const tone = new BiquadFilterNode(context, { type: 'lowpass', frequency: 400 });
   const engine = silent();
   tone.connect(engine).connect(output);
+  // The speaker of a phone plays little below 400 Hz, where most of an engine is. It gets more of the overtones.
+  const buzz = new BiquadFilterNode(context, { type: 'bandpass', frequency: 800, Q: 0.7 });
+  const small = matchMedia('(pointer: coarse)').matches;
+  buzz.connect(new GainNode(context, { gain: small ? BUZZ : 0 })).connect(engine);
   const voices = [
     { type: 'sawtooth', gain: 0.6 },
     { type: 'triangle', gain: 0.5 },
@@ -302,7 +308,9 @@ function createGraph() {
   ] as const;
   const oscillators = voices.map(({ type, gain }) => {
     const oscillator = new OscillatorNode(context, { type });
-    oscillator.connect(new GainNode(context, { gain })).connect(tone);
+    const voice = oscillator.connect(new GainNode(context, { gain }));
+    voice.connect(tone);
+    voice.connect(buzz);
     oscillator.start();
     return oscillator;
   });

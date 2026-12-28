@@ -398,6 +398,17 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
     expect(fly(craft, {}, 15, assisted).climb).toBeCloseTo(0, 0);
   });
 
+  test('assist turns away from land that is too steep to climb over, unless the pilot steers', () => {
+    const bankAt = (steepness: number, lower: number, controls = {}) => {
+      const around = { ...assisted, rise: steepness, lower };
+      return fly(cruise(), { throttle: 1, ...controls }, 5, around).bank;
+    };
+    expect(bankAt(1, 1)).toBeGreaterThan(0.2);
+    expect(bankAt(1, -1)).toBeLessThan(-0.2);
+    expect(bankAt(0.02, 1)).toBeCloseTo(0, 2);
+    expect(bankAt(1, 1, { pitch: 0.1 })).toBeCloseTo(0, 2);
+  });
+
   test('assist leaves a turn alone that leads around the land, as long as the pilot steers', () => {
     const turn = (detour: number, pitch = 0.4) => {
       const craft = cruise();

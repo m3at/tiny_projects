@@ -26,6 +26,8 @@ struct GlowVarying {
   @location(4) @interpolate(flat) axis: vec3f,
   @location(5) @interpolate(flat) kind: u32,
   @location(6) @interpolate(flat) radius: f32,
+  // How far a beam gets before it meets land.
+  @location(7) @interpolate(flat) reach: f32,
 }
 
 const BEAM_LENGTH = 7000.0;
@@ -87,11 +89,12 @@ fn glowVertex(@builtin(vertex_index) i: u32, @builtin(instance_index) index: u32
     let ray = castCorner(i, lamp.xz, glow.axis.xz);
     // Behind everything that has been drawn.
     let clip = project(ray);
-    return GlowVarying(vec4f(clip.xy, 1e-7 * clip.w, clip.w), ray, corner, lamp, glow.color, glow.axis, kind, glow.radius);
+    return GlowVarying(vec4f(clip.xy, 1e-7 * clip.w, clip.w), ray, corner, lamp, glow.color, glow.axis, kind, glow.radius, 0.0);
   }
   let toCamera = -lamp / range;
   var p = lamp;
   var color = glow.color;
+  var reach = 40.0;
   if (kind == PUFF) {
     let right = normalize(cross(vec3f(0.0, 1.0, 0.0), toCamera));
     p += (corner.x * right + corner.y * cross(toCamera, right)) * glow.radius;
@@ -119,12 +122,17 @@ fn glowVertex(@builtin(vertex_index) i: u32, @builtin(instance_index) index: u32
     p = vec3f(level.x, 0.0, level.y);
     p.y = -altitudeAt(p);
   } else {
+    for (var k = 0; k < 64 && reach < BEAM_LENGTH; k++) {
+      let ahead = lamp + glow.axis * reach;
+      if (landHeight(ahead) > altitudeAt(ahead)) { break; }
+      reach *= 1.085;
+    }
     let along = BEAM_LENGTH * (0.5 + 0.5 * corner.y);
     let side = normalize(cross(glow.axis, lamp + glow.axis * along) + 1e-5);
     p += glow.axis * along;
     p += side * corner.x * beamWidth(glow.radius, along, length(p)) * BEAM_HALO;
   }
-  return GlowVarying(project(p), p, corner, lamp, color, glow.axis, kind, glow.radius);
+  return GlowVarying(project(p), p, corner, lamp, color, glow.axis, kind, glow.radius, reach);
 }
 
 /// Brightness across a beam, `x` half widths from its middle.
@@ -204,15 +212,17 @@ fn glowFragment(in: GlowVarying) -> @location(0) vec4f {
     let path = 2.0 * width / max(sqrt(across), 0.03);
     let haze = 1.0e-4 * exp(-altitudeAt(dir * range) / 1200.0);
     light = intensity / sq(width) * (width / drawn) * haze * path * mix(henyeyGreenstein(mu, 0.6), 0.08, 0.3)
-      * beamProfile(x) * exp(-along / 2500.0) * smoothstep(0.0, 6.0, along) * falloff(0.1, 1.0, along / BEAM_LENGTH);
+      * beamProfile(x) * exp(-along / 2500.0) * smoothstep(0.0, 6.0, along) * falloff(0.1, 1.0, along / BEAM_LENGTH)
+      * step(along, in.reach);
     seen = smoothstep(-0.05, 0.05, ground / range - 1.0);
-    // It ends on a hillside, which it lights up.
+    // It ends on a hillside that faces it, which it lights up.
     let hit = dir * min(ground, 2e4) - in.lamp;
     let far = dot(hit, in.axis);
     if (far > 0.0 && landHeight(hit + in.lamp) > 1.0) {
       let spot = in.radius + BEAM_SPREAD * far;
       light = light * seen + 0.08 * intensity / sq(spot) * beamProfile(length(hit - in.axis * far) / spot)
-        * exp(-far / 2500.0) * falloff(-0.5, 0.8, in.corner.y);
+        * exp(-far / 2500.0) * falloff(-0.5, 0.8, in.corner.y) * falloff(1.1, 1.3, far / in.reach)
+        * smoothstep(0.0, 1.0, (landHeight(hit + in.lamp + in.axis * 6.0) - landHeight(hit + in.lamp - in.axis * 6.0)) / 12.0);
       seen = 1.0;
     }
   }

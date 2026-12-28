@@ -398,6 +398,7 @@ async function start({ settings, quality: usual, ui, input, invite, run }: Page)
       ground: Math.max(ground, 0),
       rise: renderer.probe.rise,
       detour: renderer.probe.detour,
+      lower: renderer.probe.lower,
       sea,
       land,
     });

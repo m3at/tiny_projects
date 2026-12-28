@@ -128,7 +128,7 @@ fn marchClouds(in: FullscreenVarying) -> CloudLayer {
 
     if (frame.flash.w > 0.0) {
       // From within, folds glow and bulges stand out dark.
-      source += flashAt(dir * t) * max(1.0 - 1.3 * cloud.relief.x - 0.7 * cloud.relief.y, 0.2);
+      source += flashAt(dir * t) * exp(-3.0 * cloud.relief.x - 1.5 * cloud.relief.y);
     }
 
     if (lamp.r > 0.01 && (t < reach.far || t < 300.0 * frame.night)) {

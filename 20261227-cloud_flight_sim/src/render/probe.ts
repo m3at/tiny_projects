@@ -17,6 +17,8 @@ export class Probe {
   rise = -100;
   /** The same for the easiest of all turns, at the last moment for a hard pull-up. */
   detour = -100;
+  /** Which side of the land ahead is lower, from -1 for the left to 1 for the right. */
+  lower = 0;
   /** The sea around the aircraft. */
   sea: Sea = { x: 0, z: 0, height: 0, slope: [0, 0] };
   readonly #device: GPUDevice;
@@ -71,11 +73,13 @@ export class Probe {
     return () => {
       void this.#readback.mapAsync(GPUMapMode.READ).then(() => {
         const result = new Float32Array(this.#readback.getMappedRange());
-        const [ground = 0, cloud = 0, rise = 0, detour = 0, height = 0, sx = 0, sz = 0] = result;
+        const [ground = 0, cloud = 0, rise = 0, detour = 0, height = 0, sx = 0, sz = 0, lower = 0] =
+          result;
         this.ground = ground;
         this.cloud = cloud;
         this.rise = rise;
         this.detour = detour;
+        this.lower = lower;
         this.sea = { x, z, height, slope: [sx, sz] };
         this.#readback.unmap();
         this.#busy = false;

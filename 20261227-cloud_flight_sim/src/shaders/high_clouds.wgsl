@@ -284,6 +284,8 @@ fn cellVolume(dir: vec3f, end: f32, noise: f32, distance: ptr<function, f32>) ->
   // Fine steps left before the march leaps ahead again, and the length of the leap that led to `t`.
   var fine = 0;
   var leap = 0.0;
+  // Density at the step before. Averaged with it, where the steps fall shows less.
+  var before = 0.0;
   // Both change so slowly that they are looked up again only beyond these distances.
   var cover = 0.0;
   var coverKnown = 0.0;
@@ -321,6 +323,7 @@ fn cellVolume(dir: vec3f, end: f32, noise: f32, distance: ptr<function, f32>) ->
     }
     let density = smoothstep(0.0, 30.0 + 0.02 * t, bulge + billows);
     if (density <= 0.0) {
+      before = 0.0;
       fine--;
       leap = onward;
       t += max(leap, stride);
@@ -343,7 +346,8 @@ fn cellVolume(dir: vec3f, end: f32, noise: f32, distance: ptr<function, f32>) ->
     let open = mix(0.45, 1.0, smoothstep(0.0, 0.8, height / CELL_TOP));
     let source = sun * (0.03 + 0.2 * facing * exp(-0.22 * tau) + direct * exp(-tau))
       + mix(ambient.ground, ambient.sky * open, saturate(0.45 + height / CELL_TOP * 0.5));
-    let absorbed = through * (1.0 - exp(-CORE_EXTINCTION * density * stride));
+    let absorbed = through * (1.0 - exp(-CORE_EXTINCTION * 0.5 * (before + density) * stride));
+    before = density;
     light += absorbed * source;
     weight += absorbed * t;
     through -= absorbed;

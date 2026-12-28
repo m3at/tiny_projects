@@ -393,7 +393,8 @@ fn shadeOcean(dir: vec3f, distance: f32, in: SurfaceVarying, noise: f32) -> vec3
     let toFlame = trail[0].position - aircraftForward() * 9.0 - p;
     let square = dot(toFlame, toFlame) + 9.0;
     if (square < 2e6) {
-      water += aircraftGlow(strobe()) / square * glitter(view, toFlame / sqrt(square), wave.slope, heading, variance + 0.002, cosView);
+      // Strobes sit at the ends of the wings, not where the flame is, and up close would burn a hole into the picture.
+      water += aircraftGlow(strobe() * square / (square + 20000.0)) / square * glitter(view, toFlame / sqrt(square), wave.slope, heading, variance + 0.002, cosView);
     }
   }
   let covered = mix(water, (downwelling + lamps) * mix(0.7, 0.3 + 0.55 * crest, gale), min(max(max(flecks, spume), laid), 0.92));

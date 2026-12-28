@@ -311,7 +311,9 @@ fn aircraftFragment(in: AircraftVarying) -> @location(0) vec4f {
   let blotch = detailAt(p * 0.33, 0.0);
   var finish = Finish(skin.color, 0.5, 0.0, 1.0 - skin.matt);
   let painted = wing || fin || material == BODY;
-  var occlusion = in.open.x;
+  // Samples at the outline may lie beside their triangle, where it goes on far beyond 0 and 1.
+  let share = saturate(in.open);
+  var occlusion = share.x;
   if (painted) {
     let odd = fract(sin(vec2f(dot(skin.panel, vec2f(12.99, 78.23)), dot(skin.panel, vec2f(39.35, 11.14)))) * 43758.5) - 0.5;
     // Every panel sits a little askew and is not quite flat, which shows in what it mirrors.
@@ -392,7 +394,7 @@ fn aircraftFragment(in: AircraftVarying) -> @location(0) vec4f {
   let hemisphere = mix(mix(ambient.ground, ambient.sky, up * 0.5 + 0.5) * open, glow, enclosed) * occlusion * cavity;
   // Where the airframe mirrors itself, it is about as bright as this.
   let itself = (sunlight * 0.1 + hemisphere) * 0.4;
-  let seen = in.open.y;
+  let seen = share.y;
 
   let grazing = schlick(cosView);
   var color = finish.albedo * (1.0 - finish.metal) * (sunlight / PI + hemisphere) * opacity;

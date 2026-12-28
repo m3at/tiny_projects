@@ -219,6 +219,11 @@ body.flying::before {
     }
   }
 
+  /* As far from the edge as the picture above it. */
+  & fieldset[name="aircraft"] label {
+    padding-bottom: 7px;
+  }
+
   & svg {
     width: 76px;
     margin: 6px 0 2px;

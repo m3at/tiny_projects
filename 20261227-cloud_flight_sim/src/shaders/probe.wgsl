@@ -17,12 +17,15 @@ struct ProbeOut {
   detour: f32,
   // Height of the sea, and its rise per metre along x and z.
   sea: vec3f,
+  lower: f32,
 }
 
 // How far ahead to look for rising land, in seconds, and the height to clear it by, in metres.
 const OUTLOOK = 7.0;
 const OUTLOOK_STEPS = 24;
 const MARGIN = 45.0;
+// Metres by which one side has to be lower than the other to be preferred without a doubt.
+const CLEARLY = 80.0;
 // The same for the last way out of a valley, the turns to try, and seconds to react.
 const DETOUR = 4.0;
 const DETOUR_MARGIN = 25.0;
@@ -84,12 +87,15 @@ fn probeMain() {
   let stretch = OUTLOOK / f32(OUTLOOK_STEPS);
   let turn = towardsRight(probeAt.turn * stretch);
   var rise = -100.0;
+  var lower = 0.0;
   var way = probeAt.velocity;
   var q = p;
   for (var i = 1; i <= OUTLOOK_STEPS; i++) {
     let time = stretch * f32(i);
     q += way * stretch;
     way = vec3f(turn * way.xz, way.y).xzy;
+    let aside = vec3f(-way.z, 0.0, way.x) * time * 0.6;
+    lower += max(landAt(q - aside, room), 0.0) - max(landAt(q + aside, room), 0.0);
     let height = landAt(q, room);
     if (height > 0.0 && (time < ALIGNED || archAhead(q, vec3f(0.0)) < 0)) {
       rise = max(rise, (height + MARGIN - altitudeAt(p)) / max(speed * time, 1.0));
@@ -100,5 +106,6 @@ fn probeMain() {
   probeOut = ProbeOut(
     land,
     textureSampleLevel(clipField, linearRepeat, cloudAt, 0.0).g,
-    rise, detourSlope(), wave.zxy);
+    rise, detourSlope(), wave.zxy,
+    clamp(lower / (CLEARLY * f32(OUTLOOK_STEPS)), -1.0, 1.0));
 }

@@ -13,12 +13,16 @@ export type Surroundings = {
   rise: number;
   /** The same for the easiest of all turns, at the last moment for a hard pull-up. */
   detour: number;
+  /** Which side of the land ahead is lower, from -1 for the left to 1 for the right. */
+  lower?: number;
   /** Height of the sea below an aircraft that can land on it. */
   sea?: number;
 };
 
 /** Bank and climb, in radians, below which letting go of the stick levels the aircraft: less climb for a heavy one. */
 const NEARLY_LEVEL = { bank: 0.35, climb: 0.1 };
+/** Bank in radians of a turn around land that is too steep to climb over, which has to be nearly level. */
+const AROUND = 0.34;
 /** Height above the surface that dives end at, in metres. */
 const SKIM = 11;
 /** How gently dives flare out: the share of the height that is lost per second. */
@@ -128,9 +132,10 @@ export function assist(
     flow,
     probes,
     tank,
-  }: Pick<Aircraft, 'recovering' | 'lifted' | 'settled' | 'flow' | 'probes' | 'tank'>,
+    power,
+  }: Pick<Aircraft, 'recovering' | 'lifted' | 'settled' | 'flow' | 'probes' | 'tank' | 'power'>,
 ): { demand: Demand; recovering: boolean; lifted: boolean; slowing: number } {
-  const { altitude, ground, rise, detour } = around;
+  const { altitude, ground, rise, detour, lower = 0 } = around;
   const demand = { ...asked };
   const { pull } = envelope(airframe, sensors);
   const { climb, reserve } = sensors;
@@ -155,7 +160,9 @@ export function assist(
   const arriving = idle ? ramp(4 * PRESSING.height, PRESSING.height, above) : 0;
   const banked = arriving < 1 && Math.abs(bank) > NEARLY_LEVEL.bank;
   if (controls.roll === 0 && (!banked || (rescue && enough > 0))) {
-    demand.roll -= clamp(bank * 2, -1.5, 1.5);
+    // Where even full power does not take it over the land, a gentle turn leads around it.
+    const beyond = lifted ? ramp(0, 0.1, rise - sensors.excess) * ramp(0.8, 0.95, power) : 0;
+    demand.roll -= clamp((bank - lower * beyond * AROUND) * 2, -1.5, 1.5);
   }
   // Holding the nose down close to the water asks for a landing as well, unless there is a lot of power.
   const pressing =
@@ -237,7 +244,14 @@ export function assist(
   const forLand = danger > 0 && steepest === land && land > 0;
   const leaping = flow < 0;
   const lift = handsOff && (forLand || (leaping && levelling) || (lifted && climb > 0.01));
-  if (lift && !rescue && !leaping) demand.load += clamp(towards(Math.max(land, 0), 0.8), -0.5, 0);
+  if (lift && !rescue && !leaping) {
+    // At high speed it takes more to level out before the climb has gone on for a kilometre.
+    demand.load += clamp(
+      towards(Math.max(land, 0), 0.8),
+      -Math.max(0.5, (ramp(-0.1, -0.6, rise) * speed) / 200),
+      0,
+    );
+  }
   if (danger > 0) {
     const bend = Math.min((falling * FLARE) / GRAVITY, comfortable - 1);
     const tilt = Math.max(sensors.up, 0.3);

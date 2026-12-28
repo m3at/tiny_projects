@@ -33,7 +33,8 @@ wing can do. Letting go holds the bank and the flight path, a climb included. Be
 
 - Wings and flight path that are nearly level become level.
 - Too slow to fly, it adds power, lowers the nose, and levels out again. Pulling ends that once there is speed for it.
-- A dive ends in skimming the water, and the aircraft climbs over land ahead.
+- A dive ends in skimming the water, and the aircraft climbs over land ahead. Let go, it turns away gently from
+  land too steep for its engine.
 - The two that float land when they come in low with little power, keep their wings level on the water, and leave it
   gently.
 

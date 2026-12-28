@@ -199,11 +199,12 @@ fn opticalDepthAt(p: vec3f) -> vec4f {
 
 const LIGHTNING_COLOR = vec3f(0.72, 0.82, 1.0);
 
-/// Light from a lightning flash that is diffused through the cloud around it.
+/// Light from a lightning flash that is diffused through the cloud around it. It falls off within a few hundred
+/// metres, for all of a small cloud lies near its channel and would be a flat patch of white.
 fn flashAt(p: vec3f) -> vec3f {
   let r = distance(p, frame.flash.xyz);
   // At night, eyes and film are far more sensitive.
-  return LIGHTNING_COLOR * frame.flash.w * mix(36.0, 1.7, frame.night) * exp(-r / 430.0) / sqrt(1.0 + sq(r / 350.0));
+  return LIGHTNING_COLOR * frame.flash.w * mix(36.0, 1.2, frame.night) * exp(-r / 600.0) / (1.0 + sq(r / 320.0));
 }
 
 /// Fraction of direct and forward-scattered sunlight left at an optical depth.
