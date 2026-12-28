@@ -1,3 +1,4 @@
+import { createStorageTexture } from '../gpu/memory.ts';
 import { ComputeKernel, computeKernels, pipelinesReady } from '../gpu/pass.ts';
 import { layersShader, volumesShader } from '../shaders/index.ts';
 
@@ -65,17 +66,13 @@ export function bakeNoise(
   { linearRepeat }: Samplers,
   { bakeTiles, downsampleTile }: VolumeKernels,
 ) {
-  const volume = (label: string) =>
-    device.createTexture({
-      label,
+  const volume = () =>
+    createStorageTexture(device, Array(3).fill(NOISE_SIZE), {
       dimension: '3d',
-      size: [NOISE_SIZE, NOISE_SIZE, NOISE_SIZE],
       format: 'rgba8unorm',
       mipLevelCount: MIPS,
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
     });
-  const shape = volume('shape noise');
-  const detail = volume('detail noise');
+  const [shape, detail] = [volume(), volume()];
 
   const submit = () => {
     const level = (tile: GPUTexture, baseMipLevel: number) =>

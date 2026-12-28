@@ -1,4 +1,5 @@
 import type { Vec3 } from '../linear/vec3.ts';
+import * as vec3 from '../linear/vec3.ts';
 import { clamp } from '../math.ts';
 import type { Airloads, Deflections } from './aerodynamics.ts';
 import type { Airframe } from './airframe.ts';
@@ -15,6 +16,8 @@ export type Controls = {
   /** On top of full throttle, where there is one. */
   afterburner: boolean;
   brake: number;
+  /** Opens the water tanks, where there are any. */
+  drop: boolean;
 };
 
 export const GRAVITY = 9.81;
@@ -96,26 +99,37 @@ export function invert(
     surfaces: Deflections;
     authority: Airloads['authority'];
     alphaLimit: number;
+    /** At present, with what is in the tanks. */
+    inertia: Vec3;
   },
+  /** Rates that a hull on the water asks for instead, and how much they count, from 0 to 1. */
+  afloat: { rates: Vec3; grip: number },
 ): Deflections {
   const { alpha, beta, load, side, steady, alphaPerG } = sensors;
-  const { flow, rates, spin, authority, alphaLimit } = state;
+  const { flow, rates, spin, authority, alphaLimit, inertia } = state;
+  const { response } = airframe;
   const speed = Math.max(sensors.speed, 25);
   const target = clamp(alpha + (demand.load - steady) * alphaPerG, -0.6 * alphaLimit, alphaLimit);
   // Following the curve of the flight path keeps the angles to the air as they are.
   const pitching =
-    ((load - sensors.up) * GRAVITY) / speed + clamp((target - alpha) * FOLLOW.alpha, -3, 3);
+    ((load - sensors.up) * GRAVITY) / speed +
+    clamp((target - alpha) * FOLLOW.alpha * response, -3, 3);
   const yawing =
-    ((side - sensors.right) * GRAVITY) / speed + clamp((beta + demand.slip) * FOLLOW.slip, -2, 2);
+    ((side - sensors.right) * GRAVITY) / speed +
+    clamp((beta + demand.slip) * FOLLOW.slip * response, -2, 2);
   // Rolling about the direction of flight, not the nose, does not turn one angle into the other.
-  const wanted: Vec3 = [
-    demand.roll * flow[0] + clamp(pitching, -3, 3),
-    demand.roll * flow[1] - clamp(yawing, -2, 2),
-    demand.roll * flow[2],
-  ];
+  const wanted = vec3.lerp(
+    [
+      demand.roll * flow[0] + clamp(pitching, -3, 3),
+      demand.roll * flow[1] - clamp(yawing, -2, 2),
+      demand.roll * flow[2],
+    ],
+    afloat.rates,
+    afloat.grip,
+  );
   const move = (axis: 0 | 1 | 2, sign: number, present: number, moment: number) => {
-    const missing = (wanted[axis] - rates[axis]) * FOLLOW.rates[axis] - spin[axis];
-    const grip = Math.max(moment / airframe.inertia[axis], 0.5);
+    const missing = (wanted[axis] - rates[axis]) * FOLLOW.rates[axis] * response - spin[axis];
+    const grip = Math.max(moment / inertia[axis], 0.5);
     return clamp(present + (sign * missing) / grip, -1, 1);
   };
   return {

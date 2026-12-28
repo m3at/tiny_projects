@@ -2,51 +2,45 @@ import {
   type AircraftMesh,
   addPilot,
   ellipsoid,
-  GAP,
-  hingeLine,
-  hoop,
   Material,
   MeshBuilder,
   onSurface,
   refine,
   type Surface,
-  slab,
 } from './aircraft-mesh.ts';
 
-/** Rows of z, height of the centre, half width, half height, squareness; aft of the cowling's lip. */
+/** Rows of z, x, height of the centre, half width, half height, squareness; aft of the cowling's lip. */
 const FUSELAGE = [
-  [-3.6, 0, 0.39, 0.39, 2.1],
-  [-3.55, 0, 0.42, 0.425, 2.1],
-  [-3.4, -0.01, 0.465, 0.475, 2.15],
-  [-3, -0.02, 0.525, 0.56, 2.25],
-  [-2.56, -0.02, 0.56, 0.62, 2.45],
-  [-2.545, -0.02, 0.535, 0.597, 2.45],
-  [-1.4, 0, 0.58, 0.66, 2.6],
-  [-0.4, 0.02, 0.58, 0.67, 2.6],
-  [0.6, 0.04, 0.54, 0.64, 2.5],
-  [1.8, 0.1, 0.42, 0.5, 2.3],
-  [3, 0.17, 0.27, 0.33, 2.2],
-  [4.1, 0.22, 0.13, 0.2, 2.2],
-  [4.7, 0.25, 0.03, 0.08, 2.2],
+  [-3.6, 0, 0, 0.39, 0.39, 2.1],
+  [-3.55, 0, 0, 0.42, 0.425, 2.1],
+  [-3, 0, -0.02, 0.525, 0.56, 2.25],
+  [-2.56, 0, -0.02, 0.56, 0.62, 2.45],
+  [-2.545, 0, -0.02, 0.535, 0.597, 2.45],
+  [-1.4, 0, 0, 0.58, 0.66, 2.6],
+  [-0.4, 0, 0.02, 0.58, 0.67, 2.6],
+  [0.6, 0, 0.04, 0.54, 0.64, 2.5],
+  [3, 0, 0.17, 0.27, 0.33, 2.2],
+  [4.1, 0, 0.22, 0.13, 0.2, 2.2],
+  [4.7, 0, 0.25, 0.03, 0.08, 2.2],
 ];
 
 /** The same for the way out of the dark inside of the cowling, around its lip. */
 const INLET = [
-  [-3.2, 0, 0.25, 0.25, 2],
-  [-3.5, 0, 0.335, 0.335, 2],
-  [-3.6, 0, 0.35, 0.35, 2],
-  [-3.625, 0, 0.37, 0.37, 2],
+  [-3.2, 0, 0, 0.25, 0.25, 2],
+  [-3.5, 0, 0, 0.335, 0.335, 2],
+  [-3.6, 0, 0, 0.35, 0.35, 2],
+  [-3.625, 0, 0, 0.37, 0.37, 2],
 ];
 
 const CANOPY = [
-  [-1.55, 0.56, 0.02, 0.02],
-  [-1.3, 0.62, 0.26, 0.16],
-  [-0.95, 0.68, 0.38, 0.33],
-  [-0.4, 0.7, 0.43, 0.47],
-  [0.2, 0.68, 0.41, 0.45],
-  [0.85, 0.62, 0.32, 0.33],
-  [1.5, 0.55, 0.18, 0.17],
-  [1.95, 0.5, 0.02, 0.02],
+  [-1.55, 0, 0.56, 0.02, 0.02],
+  [-1.3, 0, 0.62, 0.26, 0.16],
+  [-0.95, 0, 0.68, 0.38, 0.33],
+  [-0.4, 0, 0.7, 0.43, 0.47],
+  [0.2, 0, 0.68, 0.41, 0.45],
+  [0.85, 0, 0.62, 0.32, 0.33],
+  [1.5, 0, 0.55, 0.18, 0.17],
+  [1.95, 0, 0.5, 0.02, 0.02],
 ];
 
 const STATIONS = [0, 0.035, 0.06, 0.09, 0.13, 0.2, 0.35, 0.55, 0.72, 0.84, 0.92, 0.97, 0.992, 1];
@@ -97,13 +91,13 @@ const FIN: Surface = {
 /** Builds a small propeller-driven sport aircraft, nose towards -z. */
 export function buildPropeller(): AircraftMesh {
   const mesh = new MeshBuilder();
-  mesh.hull({ centre: [0, 0], size: [0.56, 0.64], ends: [-3.6, -3, 0.4, 4.9] });
+  mesh.tip = [5.1, 0.46];
+  mesh.hulls.push({ centre: [0, 0], size: [0.56, 0.64], ends: [-3.6, -3, 0.4, 4.9] });
 
-  mesh.loft(
-    [...INLET, ...refine(FUSELAGE, 1)].map(([z = 0, y = 0, width = 0, top = 0, power = 2]) =>
-      hoop({ z, y, width, top, power }, 40),
-    ),
+  mesh.fairing(
+    [...INLET, ...refine(FUSELAGE, 1)],
     (segment) => (segment < 2 ? Material.Interior : Material.Body),
+    { count: 40 },
   );
   // Spinner, oil cooler under the cowling, and the fin's long root.
   mesh.fairing(
@@ -131,7 +125,6 @@ export function buildPropeller(): AircraftMesh {
     refine(
       [
         [1.5, 0, 0.4, 0.02, 0.02],
-        [2.4, 0, 0.36, 0.04, 0.13],
         [3.2, 0, 0.34, 0.055, 0.25],
         [3.9, 0, 0.34, 0.05, 0.42],
         [4.3, 0, 0.34, 0.02, 0.4],
@@ -154,35 +147,13 @@ export function buildPropeller(): AircraftMesh {
 
   for (const side of [-1, 1]) {
     const main = wing(side);
-    const [inner, outer, hinge] = [2.9, 4.75, 0.76];
-    const behind = hinge + GAP / 3;
-    const aileron = mesh.hinge({
-      ...hingeLine(main, hinge, [inner, outer]),
-      angle: ({ roll }) => -side * roll * 0.35,
+    mesh.foil(main, Material.Wing, 0.76, [2.9, 4.75], ({ roll }) => -side * roll * 0.35, {
+      reach: [side * 4.9, 0.47, 0.35],
+      chords: [2.05, 1.1],
     });
-    mesh.loft(slab(main, [0, 1], [0, inner]), Material.Wing);
-    mesh.loft(slab(main, [0, hinge], [inner, outer]), Material.Wing);
-    mesh.loft(slab(main, [behind, 1], [inner + GAP, outer - GAP]), Material.Wing, aileron);
-    mesh.loft(slab(main, [0, 1], [outer, 5.1]), Material.Wing);
-    mesh.caster({
-      root: onSurface(main, 0, 0),
-      span: [side * 4.9, 0.47, 0.35],
-      rootChord: 2.05,
-      tipChord: 1.1,
-    });
-
-    const tail = tailplane(side);
-    const elevator = mesh.hinge({
-      ...hingeLine(tail, 0.58, [0.1, 1.5]),
-      angle: ({ pitch }) => -pitch * 0.4,
-    });
-    mesh.loft(slab(tail, [0, 0.58], [0, 1.78]), Material.Wing);
-    mesh.loft(slab(tail, [0.58 + GAP / 3, 1], [0.1, 1.78]), Material.Wing, elevator);
-    mesh.caster({
-      root: onSurface(tail, 0, 0),
-      span: [side * 1.7, 0.05, 0.35],
-      rootChord: 1,
-      tipChord: 0.5,
+    mesh.foil(tailplane(side), Material.Wing, 0.58, [0.1, 1.5], ({ pitch }) => -pitch * 0.4, {
+      reach: [side * 1.7, 0.05, 0.35],
+      chords: [1, 0.5],
     });
 
     const [x, y] = onSurface(main, 0, 5.09);
@@ -210,26 +181,14 @@ export function buildPropeller(): AircraftMesh {
     Material.Metal,
   );
 
-  const [low, hinge] = [0.2, 0.6];
-  const rudder = mesh.hinge({
-    ...hingeLine(FIN, hinge, [low, 1.3]),
-    angle: ({ yaw }) => yaw * 0.45,
+  mesh.foil(FIN, Material.Fin, 0.6, [0.2, 1.3], ({ yaw }) => yaw * 0.45, {
+    reach: [0, 1.4, 0.7],
+    chords: [1.25, 0.4],
   });
-  mesh.loft(slab(FIN, [0, 1], [0, low]), Material.Fin);
-  mesh.loft(slab(FIN, [0, hinge], [low, 1.45]), Material.Fin);
-  mesh.loft(slab(FIN, [hinge + GAP / 3, 1], [low + GAP, 1.45]), Material.Fin, rudder);
-  mesh.caster({ root: onSurface(FIN, 0, 0), span: [0, 1.4, 0.7], rootChord: 1.25, tipChord: 0.4 });
 
-  mesh.layer(Material.Propeller, [0, 0, -3.85], () =>
-    mesh.disc([0, 0, -3.85], 1.12, Material.Propeller),
-  );
+  mesh.propeller([0, 0, -3.85], 1.12);
   mesh.layer(Material.Glass, [0, 0.9, 0], () =>
-    mesh.loft(
-      refine(CANOPY, 2).map(([z = 0, y = 0, width = 0, top = 0]) =>
-        hoop({ z, y, width, top, power: 2.1 }, 32),
-      ),
-      Material.Glass,
-    ),
+    mesh.fairing(refine(CANOPY, 2), Material.Glass, { count: 32, power: 2.1 }),
   );
   return mesh.finish();
 }

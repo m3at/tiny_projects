@@ -1,11 +1,8 @@
 // Everything that stands, floats or flies in the world, drawn over the finished scene together with the
 // aircraft. The substances are generated from world-mesh.ts.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
-@group(0) @binding(65) var scene: texture_2d<f32>;
-@group(0) @binding(61) var resolvedClouds: texture_2d<f32>;
-@group(0) @binding(62) var resolvedDistance: texture_2d<f32>;
+var<storage, read> ambient: Ambient;
+var scene: texture_2d<f32>;
 
 struct WorldVertex {
   @location(0) position: vec3f,
@@ -88,11 +85,6 @@ fn worldVertex(in: WorldVertex) -> WorldVarying {
     vec4f(in.tint.rgb * in.tint.rgb, in.tint.a), vec4f(in.accent.rgb * in.accent.rgb, in.accent.a));
 }
 
-fn screenUv(p: vec3f) -> vec2f {
-  let clip = project(p);
-  return clamp(vec2f(clip.x, -clip.y) / clip.w * 0.5 + 0.5, vec2f(0.0), vec2f(1.0));
-}
-
 /// Distance to the land or water behind a pixel. Its inverse is what varies linearly over a plane.
 fn groundBehind(uv: vec2f) -> f32 {
   // The texture was rendered through a jittered camera.
@@ -100,13 +92,6 @@ fn groundBehind(uv: vec2f) -> f32 {
   let f = fract(q);
   let near = 1.0 / textureGather(0, surfaceDistance, linearClamp, (floor(q) + 1.0) / frame.size);
   return 1.0 / mix(mix(near.w, near.z, f.x), mix(near.x, near.y, f.x), f.y);
-}
-
-/// The light and transmittance of the clouds that are nearer than `range`.
-fn cloudsBefore(uv: vec2f, range: f32) -> vec4f {
-  let texel = min(vec2u(uv * frame.size), vec2u(frame.size) - 1u);
-  let hidden = smoothstep(0.93, 1.07, range / textureLoad(resolvedDistance, texel, 0).r);
-  return mix(vec4f(0.0, 0.0, 0.0, 1.0), textureLoad(resolvedClouds, texel, 0), hidden);
 }
 
 /// Whether something at `range` lies on the land or water behind its pixel, rather than behind that.
@@ -174,8 +159,8 @@ fn worldFragment(in: WorldVarying, @builtin(front_facing) front: bool) -> Covere
     gloss = 0.06;
   } else if (substance == LEAF) {
     let world = in.world + vec3f(frame.worldCamera.x, frame.altitude, frame.worldCamera.y);
-    let boughs = textureSampleLevel(detailTile, linearRepeat, world / 16.0, log2(max(footprint * 8.0, 1.0)));
-    let leaves = textureSampleLevel(detailTile, linearRepeat, world.zxy / 4.0, log2(max(footprint * 32.0, 1.0)));
+    let boughs = detailAt(world / 16.0, footprint * 8.0);
+    let leaves = detailAt(world.zxy / 4.0, footprint * 32.0);
     let tuft = 0.55 * boughs.r + 0.45 * leaves.r;
     // Crowns fray at their outlines, where neither the billow nor its triangle is turned this way.
     coverage *= smoothstep(-0.06, 0.06, tuft + 1.2 * max(abs(dot(normal, dir)), 0.42 * abs(dot(face, dir))) - 0.93);
@@ -193,7 +178,7 @@ fn worldFragment(in: WorldVarying, @builtin(front_facing) front: bool) -> Covere
     let deck = smoothstep(0.8, 0.9, facing.y);
     let band = smoothstep(0.7, 0.72, in.surface.y);
     // Grime runs down from the scuppers.
-    let streaks = textureSampleLevel(detailTile, linearRepeat, vec3f(in.body.z / 6.0, in.body.y / 40.0, in.tint.a), 0.0).g;
+    let streaks = detailAt(vec3f(in.body.z / 6.0, in.body.y / 40.0, in.tint.a), 0.0).g;
     albedo = mix(albedo, in.accent.rgb, band) * (0.72 + 0.4 * streaks);
     albedo = mix(albedo, vec3f(0.42, 0.34, 0.24), deck);
     albedo = mix(vec3f(0.16, 0.035, 0.025), albedo, smoothstep(-pixel.y, pixel.y, in.body.y - 0.12));
@@ -206,7 +191,7 @@ fn worldFragment(in: WorldVarying, @builtin(front_facing) front: bool) -> Covere
     glow = LAMPLIGHT * 3.0 * dusk(in.world, 0.5);
   } else if (substance == ROOF) {
     // Ribs of corrugated iron, bleached and rusted in streaks down the slope.
-    let wear = textureSampleLevel(detailTile, linearRepeat, vec3f(in.body.x / 24.0, in.body.z / 7.0, in.tint.a * 5.0), 0.0);
+    let wear = detailAt(vec3f(in.body.x / 24.0, in.body.z / 7.0, in.tint.a * 5.0), 0.0);
     albedo = mix(albedo * (0.7 + 0.6 * wear.g), vec3f(0.15, 0.07, 0.04), 0.8 * smoothstep(0.5, 0.85, wear.r + 0.5 * in.tint.a - 0.15));
     albedo *= 1.0 - 0.25 * falloff(0.06, 0.16, pixel.z) * smoothstep(0.3, 0.9, abs(fract(in.body.z * 5.0) - 0.5) * 2.0);
     gloss = 0.4;
@@ -214,7 +199,7 @@ fn worldFragment(in: WorldVarying, @builtin(front_facing) front: bool) -> Covere
     albedo = vec3f(0.78, 0.75, 0.69);
   } else if (substance == WALL) {
     // Windows with pale frames, in rows on every floor. Some are lit in the evening.
-    let grime = textureSampleLevel(detailTile, linearRepeat, vec3f((in.body.x + in.body.z) / 6.0, in.body.y / 14.0, in.tint.a * 5.0), 0.0).r;
+    let grime = detailAt(vec3f((in.body.x + in.body.z) / 6.0, in.body.y / 14.0, in.tint.a * 5.0), 0.0).r;
     albedo = in.accent.rgb * (0.7 + 0.45 * grime) * mix(0.75, 1.0, smoothstep(0.3, 1.4, in.body.y + grime));
     let sideways = abs(facing.x) > 0.5;
     let u = select(in.body.x, in.body.z, sideways) / 2.4;
@@ -296,9 +281,9 @@ fn decalFragment(in: DecalVarying) -> @location(0) vec4f {
   let footprint = range * frame.pixelAngle;
   let uv = screenUv(in.world);
   let world = vec3f(in.world.x + frame.worldCamera.x, 0.0, in.world.z + frame.worldCamera.y);
-  let noise = textureSampleLevel(detailTile, linearRepeat, world / 8.0, log2(max(footprint * 16.0, 1.0)));
-  let fine = textureSampleLevel(detailTile, linearRepeat, world.yzx / 2.0, log2(max(footprint * 64.0, 1.0)));
-  let broad = textureSampleLevel(detailTile, linearRepeat, world.zyx / 64.0, log2(max(footprint * 2.0, 1.0)));
+  let noise = detailAt(world / 8.0, footprint * 16.0);
+  let fine = detailAt(world.yzx / 2.0, footprint * 64.0);
+  let broad = detailAt(world.zyx / 64.0, footprint * 2.0);
   let light = in.sunlight * max(frame.light.y, 0.0) / PI + skyOver(in.world);
   var albedo = in.tint.rgb;
   var alpha = 0.0;
@@ -383,7 +368,7 @@ fn shadowVertex(in: WorldVertex) -> ShadowVarying {
   let strength = direct / (direct + luminance(skyOver(q)));
   let clip = project(q);
   let range = length(q);
-  let uv = clamp(vec2f(clip.x, -clip.y) / max(clip.w, 0.1) * 0.5 + 0.5, vec2f(0.0), vec2f(1.0));
+  let uv = saturate(vec2f(clip.x, -clip.y) / max(clip.w, 0.1) * 0.5 + 0.5);
   // Fronds let light through.
   let veil = near * (1.0 - cliff) * select(1.0, 0.75, substance == FROND);
   return ShadowVarying(clip, q, 0.85 * veil * strength * p.w * aerialPerspective(uv, range).a, u32(in.shade / 2.0));
@@ -394,7 +379,7 @@ fn shadowFragment(in: ShadowVarying) -> Covered {
   let range = length(in.world);
   let uv = screenUv(in.world);
   let seen = liesOn(groundBehind(uv), range);
-  let texel = min(vec2u(uv * frame.size), vec2u(frame.size) - 1u);
+  let texel = texelAt(uv);
   let alpha = in.strength * seen * textureLoad(resolvedClouds, texel, 0).a;
   if (alpha < 0.004) { discard; }
   return Covered(vec4f(0.0, 0.0, 0.0, alpha), in.samples);

@@ -4,10 +4,10 @@
 // The 2D tables are volumes one slice deep: every texture type a pipeline uses adds considerably to
 // its compile time, and these are read next to the cloud volumes.
 
-@group(0) @binding(10) var transmittanceLut: texture_3d<f32>;
-@group(0) @binding(11) var multiScatterLut: texture_3d<f32>;
-@group(0) @binding(12) var skyViewLut: texture_3d<f32>;
-@group(0) @binding(13) var aerialLut: texture_3d<f32>;
+var transmittanceLut: texture_3d<f32>;
+var multiScatterLut: texture_3d<f32>;
+var skyViewLut: texture_3d<f32>;
+var aerialLut: texture_3d<f32>;
 
 // Texels of the tables, as in atmosphere.ts.
 const TRANSMITTANCE_SIZE = vec2f(256.0, 64.0);
@@ -15,8 +15,8 @@ const SKY_VIEW_SIZE = vec2f(192.0, 128.0);
 
 const ATMO_BOTTOM = 6360.0;
 const ATMO_TOP = 6460.0;
-const RAYLEIGH = vec3f(5.802e-3, 13.558e-3, 33.1e-3);
-const MIE_SCATTER = 3.996e-3;
+const RAYLEIGH = vec3f(5.8e-3, 13.56e-3, 33.1e-3);
+const MIE_SCATTER = 4e-3;
 const MIE_EXTINCTION = 4.44e-3;
 const MIE_HEIGHT = 1.2;
 // Share of moonlight that the air scatters. All of it would look like a blue day.
@@ -74,14 +74,12 @@ fn transmittanceTo(r: f32, mu: f32) -> vec3f {
     textureSampleLevel(transmittanceLut, linearClamp, transmittanceAt(r, mu), 0.0).rgb;
 }
 
+/// Distance from the centre of the planet, of an altitude in metres.
+fn radiusAt(altitude: f32) -> f32 { return ATMO_BOTTOM + max(altitude, 1.0) * 1e-3; }
+
 /// Illuminance from `frame.light` at an altitude in metres, before any cloud shadowing.
 fn directLight(altitude: f32) -> vec3f {
-  return frame.illuminance * transmittanceTo(ATMO_BOTTOM + max(altitude, 1.0) * 1e-3, frame.light.y);
-}
-
-fn multiScatterAt(r: f32, mu: f32) -> vec3f {
-  let uv = vec2f(mu * 0.5 + 0.5, (r - ATMO_BOTTOM) / (ATMO_TOP - ATMO_BOTTOM));
-  return vec3f((uv * 31.0 + 0.5) / 32.0, 0.5);
+  return frame.illuminance * transmittanceTo(radiusAt(altitude), frame.light.y);
 }
 
 /// Light scattered towards the viewer per unit length and unit illuminance, given the transmittance to
@@ -100,10 +98,10 @@ fn atmosphereExit(r: f32, mu: f32) -> vec2f {
 
 // Sky-view parameterisation: azimuth relative to the sun or moon, and elevation relative to the visible
 // horizon with resolution concentrated around it. The first slice is the sun's, the second the moon's.
-fn horizonAngle(r: f32) -> f32 { return -acos(clamp(ATMO_BOTTOM / r, 0.0, 1.0)); }
+fn horizonAngle(r: f32) -> f32 { return -acos(saturate(ATMO_BOTTOM / r)); }
 
 fn skyViewAt(dir: vec3f, source: vec3f, slice: f32) -> vec3f {
-  let r = ATMO_BOTTOM + max(frame.altitude, 1.0) * 1e-3;
+  let r = radiusAt(frame.altitude);
   let e = asin(clamp(dir.y, -1.0, 1.0)) - horizonAngle(r);
   let v = 0.5 + 0.5 * sign(e) * sqrt(abs(e) / (PI * 0.5 + 0.05));
   let sourceXz = normalize(source.xz + vec2f(1e-6, 0.0));
@@ -126,7 +124,7 @@ fn skyRadiance(dir: vec3f) -> vec3f {
 /// In-scattered light (rgb) and transmittance (a) between the camera and `distance` metres away.
 fn aerialPerspective(uv: vec2f, distance: f32) -> vec4f {
   let slices = f32(textureDimensions(aerialLut).z);
-  let w = pow(clamp(distance / AERIAL_RANGE, 0.0, 1.0), 1.0 / 3.0) * slices;
+  let w = pow(saturate(distance / AERIAL_RANGE), 1.0 / 3.0) * slices;
   let s = textureSampleLevel(aerialLut, linearClamp, vec3f(uv, (w - 0.5) / slices), 0.0);
   // Fade to nothing within the first slice.
   let fade = min(w, 1.0);
@@ -136,8 +134,8 @@ fn aerialPerspective(uv: vec2f, distance: f32) -> vec4f {
 /// The same towards the great storm in direction `dir`, or without one. The air is as clear as on the
 /// best of days, or it would not show from afar, and much of it lies in the shade of the anvil.
 fn airTowards(uv: vec2f, dir: vec3f, distance: f32) -> vec4f {
-  if (frame.tempest.w == 0.0) { return aerialPerspective(uv, distance); }
-  let haze = aerialPerspective(uv, mix(distance, 24000.0 * (1.0 - exp(-distance / 45000.0)), frame.tempest.w));
+  if (tempestPresence() == 0.0) { return aerialPerspective(uv, distance); }
+  let haze = aerialPerspective(uv, mix(distance, 24000.0 * (1.0 - exp(-distance / 45000.0)), tempestPresence()));
   let shaded = 1.0 - 0.7 * tempestGloom(dir * distance * 0.75);
-  return vec4f(mix(haze.rgb, vec3f(luminance(haze.rgb)), 0.4 * frame.tempest.w) * shaded, haze.a);
+  return vec4f(mix(haze.rgb, vec3f(luminance(haze.rgb)), 0.4 * tempestPresence()) * shaded, haze.a);
 }

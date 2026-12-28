@@ -47,7 +47,7 @@ test('returning to a hidden page counts for nothing', () => {
 
 /**
  * Flies for some seconds through a view that takes `load(t)` ms at the normal resolution, measured like the
- * profiler does. Tells when the scale fell.
+ * recorder does. Tells when the scale fell.
  */
 function fly(detail: AutoDetail, seconds: number, load: (t: number) => number) {
   const falls: number[] = [];

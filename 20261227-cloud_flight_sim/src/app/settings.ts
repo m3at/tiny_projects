@@ -14,7 +14,7 @@ export const DETAIL_SCALE = { auto: 1, high: 1.4 } as const;
 
 /** The settings that are a choice between named options, with their labels. */
 export const OPTIONS = {
-  aircraft: { propeller: 'Trainer', jet: 'Fighter' },
+  aircraft: { propeller: 'Trainer', seaplane: 'Seaplane', scooper: 'Scooper', jet: 'Fighter' },
   assist: { on: 'On', off: 'Off' },
   weather: {
     clear: 'Clear',

@@ -8,6 +8,15 @@ struct ProbeAt {
   agility: f32,
 }
 
+struct ProbeOut {
+  land: f32,
+  cloud: f32,
+  rise: f32,
+  detour: f32,
+  // Height of the sea, and its rise per metre along x and z.
+  sea: vec3f,
+}
+
 // How far ahead to look for rising land, in seconds, and the height to clear it by, in metres.
 const OUTLOOK = 7.0;
 const OUTLOOK_STEPS = 24;
@@ -22,8 +31,8 @@ const REACTION = 0.6;
 const ALIGNED = 3.0;
 const COMMITTED = 1.0;
 
-@group(0) @binding(90) var<uniform> probeAt: ProbeAt;
-@group(0) @binding(91) var<storage, read_write> probeOut: vec4f;
+var<uniform> probeAt: ProbeAt;
+var<storage, read_write> probeOut: ProbeOut;
 
 /// `room` for `landAt` ahead: a pilot can still correct a path that would hit the rock of an arch by a few
 /// metres, and a hard pull-up would end in its roof once it is close.
@@ -75,8 +84,10 @@ fn probeMain() {
       rise = max(rise, (height + MARGIN - altitudeAt(p)) / max(length(step.xz), 1.0));
     }
   }
-  probeOut = vec4f(
-    landAt(p, 1.0),
+  let land = landAt(p, 1.0);
+  let wave = swell(p.xz, HULL_WAVES, 3u) * shelter(-landHeight(p));
+  probeOut = ProbeOut(
+    land,
     textureSampleLevel(clipField, linearRepeat, cloudAt, 0.0).g,
-    rise, detourSlope());
+    rise, detourSlope(), wave.zxy);
 }

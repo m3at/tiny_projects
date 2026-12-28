@@ -4,7 +4,7 @@
 /// Optical depths (see lightField) of the storm for a point in cloud space.
 fn depthsAbove(c: vec3f) -> vec3f {
   // So large that the shadow would be there at once if they grew at an even pace.
-  let presence = exp2(10.0 * (frame.tempest.w - 1.0));
+  let presence = exp2(10.0 * (tempestPresence() - 1.0));
   let centre = frame.cirrusCamera * 1000.0 + frame.tempest.xy;
   let v = vec3f(c.x - centre.x, c.y + CLOUD_FLOOR, c.z - centre.y);
   let outside = dot(v.xz, v.xz) - sq(TEMPEST_REACH);

@@ -12,7 +12,7 @@ import { create, globals as dawnGlobals } from 'webgpu';
 import { requestGpu } from '../../src/gpu/context.ts';
 import { uniformData } from '../../src/gpu/layout.ts';
 import { ComputeKernel, pipelinesReady } from '../../src/gpu/pass.ts';
-import { Profiler } from '../../src/gpu/profiler.ts';
+import { Recorder } from '../../src/gpu/recorder.ts';
 import { networkWgsl } from '../../src/model/network.ts';
 import { WORLD_WRAP } from '../../src/render/clipmap.ts';
 import { CloudField } from '../../src/render/cloud-field.ts';
@@ -38,8 +38,8 @@ const navigator = { gpu: create([]) };
 Object.assign(globalThis, { dawn: navigator });
 const device = await requestGpu(navigator.gpu);
 const samplers = createSamplers(device);
-const profiler = new Profiler(device);
-const frame = uniformData(frameShader, 'frame');
+const recorder = new Recorder(device);
+const frame = uniformData(frameShader, 'Frame');
 const uniform = (size: number) =>
   device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 const storage = (size: number) =>
@@ -119,9 +119,8 @@ for (let scene = 0; scene < SCENES; scene++) {
   });
   device.queue.writeBuffer(frameBuffer, 0, frame.buffer);
   clouds.invalidate();
-  const encoder = device.createCommandEncoder();
-  clouds.update(encoder, globals, x, z, profiler, true);
-  device.queue.submit([encoder.finish()]);
+  clouds.update(recorder, globals, x, z, true);
+  recorder.submit();
 
   compute(pick, scene * 1000 + 1);
   for (let i = 0; i < PATHS / PATHS_PER_DISPATCH; i++) {

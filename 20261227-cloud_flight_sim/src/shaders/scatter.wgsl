@@ -1,12 +1,12 @@
 // Plants trees on the islands around the camera, and sets what the CPU placed on the ground.
 
-@group(0) @binding(100) var<storage, read_write> instances: array<Instance>;
-@group(0) @binding(101) var<storage, read_write> draws: array<Draw>;
+var<storage, read_write> instances: array<Instance>;
+var<storage, read_write> draws: array<Draw>;
 // Corners of eight by eight cells, and the ring that they belong to; or SETTLE and which sixty-four props.
-@group(0) @binding(107) var<storage, read> tiles: array<vec4i>;
-@group(0) @binding(102) var<uniform> clearings: array<vec4f, CLEARINGS>;
+var<storage, read> tiles: array<vec4i>;
+var<uniform> clearings: array<vec4f, CLEARINGS>;
 
-@group(0) @binding(105) var<storage, read_write> props: array<Instance>;
+var<storage, read_write> props: array<Instance>;
 
 struct Draw {
   indexCount: u32,
@@ -151,28 +151,21 @@ fn grow(cell: vec2i, number: i32, rank: u32) {
   let slope = field.ba;
   // What grows here. Trees start sooner than in land.wgsl to keep clear of the rock, except on limestone.
   let steep = 1.0 - 1.0 / sqrt(1.0 + dot(slope, slope));
-  var cover = textureSampleLevel(terrainCover, linearRepeat, terrainAt(p, level), level, 0.0);
-  // Towers of limestone are steeper, and overgrown wherever anything can hold on.
-  let limestone = f32(cover.r * cover.g > 0.5);
-  cover = vec4f(cover.rg * (1.0 - limestone), cover.ba);
   let world = vec3f(p.x + frame.worldCamera.x, height, p.y + frame.worldCamera.y);
-  let broad = textureSampleLevel(shapeTile, linearRepeat, world / 2048.0, 0.0);
-  let mottle = textureSampleLevel(detailTile, linearRepeat, world / 256.0, 2.0);
-  let groves = textureSampleLevel(shapeTile, linearRepeat, vec3f(world.xz / 512.0, 0.4), 0.0);
-  let wide = sampleTerrain(p, min(level + 5u, TERRAIN_LEVELS - 1u)).r;
-  let ash = max(2.0 * cover.b - 1.0, 0.0);
-  let ground = 1.0 - smoothstep(0.24, 0.34, rockiness(steep, mottle, cover, ash) - 0.28 * limestone * smoothstep(5.0, 18.0, height));
-  let wooded = smoothstep(0.38, 0.5, woodiness(steep, broad, mottle, cover, ash, wide, limestone))
-    * smoothstep(0.02, 0.09, cover.a);
-  let inland = smoothstep(2.3, 3.4, height + (mottle.a - 0.5) * 1.2 + (broad.a - 0.5) * 1.6);
+  let here = groundAt(p, level, world, steep, 4.0);
+  let groves = shapeAt(vec3f(world.xz / 512.0, 0.4), 0.0);
+  // Towers of limestone are steeper, and overgrown wherever anything can hold on.
+  let firm = 1.0 - smoothstep(0.24, 0.34, here.rocky - 0.28 * here.limestone * smoothstep(5.0, 18.0, height));
+  let wooded = smoothstep(0.38, 0.5, here.wooded) * smoothstep(0.02, 0.09, here.cover.a);
+  let inland = smoothstep(2.3, 3.4, height + (here.mottle.a - 0.5) * 1.2 + (here.broad.a - 0.5) * 1.6);
 
   // Palms line the beaches, singly at the edge of the sand and in groves behind it. Meadows have a tree
   // here and there.
   let fringe = smoothstep(1.8, 3.2, height) * smoothstep(0.42, 0.6, groves.a);
-  var density = mix(0.75 * fringe, mix(0.07, 1.0, wooded), inland) * (1.0 - ash) * step(cover.g, 0.1);
+  var density = mix(0.75 * fringe, mix(0.07, 1.0, wooded), inland) * (1.0 - here.ash) * step(here.cover.g, 0.1);
   // Low jungle covers the tops and shoulders of limestone without a gap.
-  let jungle = limestone * smoothstep(5.0, 12.0, height);
-  density = mix(density, 1.2, jungle) * ground;
+  let jungle = here.limestone * smoothstep(5.0, 12.0, height);
+  density = mix(density, 1.2, jungle) * firm;
   for (var i = 0; i < CLEARINGS; i++) {
     let clearing = clearings[i];
     density *= mix(clearing.w, 1.0, smoothstep(0.6, 1.1, distance(p, clearing.xy) / max(clearing.z, 1.0)));
@@ -189,8 +182,8 @@ fn grow(cell: vec2i, number: i32, rank: u32) {
   // The terrain in land.wgsl is the top of the canopy, and only the tallest crowns rise above it.
   let sunk = inland * mix(wooded, 1.2 - 0.8 * bold, jungle) * select(6.5, 5.0, palm) * size;
   if (bold == 0.0 && behindGround(at + vec3f(0.0, 13.0 * size - sunk, 0.0))) { return; }
-  var tint = leafColor(broad.b * 1.6 - 0.95 + h.z * 0.9);
-  tint *= 0.4 + 0.5 * mottle.r + 0.7 * h.x;
+  var tint = leafColor(here.broad.b * 1.6 - 0.95 + h.z * 0.9);
+  tint *= 0.4 + 0.5 * here.mottle.r + 0.7 * h.x;
   if (palm) { tint = mix(vec3f(0.026, 0.05, 0.011), vec3f(0.055, 0.078, 0.018), h.z); }
   // Trunks bend towards the light over the water.
   let lean = select(-0.7 * bold * slope / max(length(slope), 0.1), -slope * 1.2 + (h.zw - 0.5) * 0.3, palm);
@@ -199,7 +192,7 @@ fn grow(cell: vec2i, number: i32, rank: u32) {
   let apart = range / max(size, 0.3);
   let near = max(apart * select(1.0 + 1.2 * inland * wooded * (1.0 + 0.5 * frame.night), 1.3, palm), DETAIL[0] * jungle);
   let light = cloudShadow(crown) * hillShade(crown);
-  let turn = standing(h.w * 6.28318 * 7.0, lean);
+  let turn = standing(h.w * 14.0 * PI, lean);
   // Each version gives way to the next one sample of a pixel at a time.
   var samples = 15u;
   let coarsest = select(3u, 2u, palm);
@@ -209,8 +202,8 @@ fn grow(cell: vec2i, number: i32, rank: u32) {
     samples = further;
     if (own == 0u) { continue; }
     let tree = Instance(
-      vec3f(at.x, at.y - sunk, at.z), size, turn, pack(tint, h.x), pack(tint, h.y), light + 2.0 * f32(own), h.z * 6.28318);
-    if (inView(at, 16.0 * size)) { draw(detail + select(TREE_DRAWS, PALM_DRAWS, palm), tree); }
+      vec3f(at.x, at.y - sunk, at.z), size, turn, pack(tint, h.x), pack(tint, h.y), light + 2.0 * f32(own), h.z * 2.0 * PI);
+    if (inView(at, 16.0 * size)) { draw(detail + select(TREE_DRAWS, 0u, palm), tree); }
     // As far as shadowVertex in world.wgsl lets them be seen.
     if (apart < shadowSight() && light > 0.02) { draw(SHADOW_DRAWS + min(detail, 1u) + select(2u, 0u, palm), tree); }
   }

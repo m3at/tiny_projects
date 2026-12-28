@@ -36,6 +36,8 @@ export type Airflow = {
   density: number;
   /** Extra speed of the air behind the propeller. */
   slipstream: number;
+  /** Angle of attack that the flaps add to that of the wing, in radians. */
+  flaps: number;
 };
 
 export type Airloads = {
@@ -94,11 +96,12 @@ export function airloads(airframe: Airframe, flow: Airflow, controls: Deflection
     if (speed < 0.1) continue;
 
     const steepness = liftSlope(aspect);
-    let alpha = Math.atan2(-rising, ahead) + surface.incidence;
+    const flaps = !surface.behindWing && ny > 0.5 ? flow.flaps : 0;
+    let alpha = Math.atan2(-rising, ahead) + surface.incidence + flaps;
     if (surface.behindWing) alpha -= (2 * wingLift) / (Math.PI * aspectRatio(airframe.wing));
     if (control) alpha += controls[control.axis] * control.effect;
 
-    const stalled = separated(alpha, stall);
+    const stalled = separated(alpha - flaps, stall);
     const plate = PLATE * Math.sin(alpha);
     const attached = steepness * alpha * (1 - stalled);
     const lift = attached + stalled * plate * Math.cos(alpha);

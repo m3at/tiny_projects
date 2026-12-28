@@ -3,11 +3,9 @@
 
 // Shapes of the arches, one after the other: r = metres to the rock, negative within it, gba = the direction
 // away from it. Across, up and along.
-@group(0) @binding(82) var archField: texture_3d<f32>;
+var archField: texture_3d<f32>;
 
 const ARCHES = 2;
-// Not in the shader for most of the image, see plainSurfaceShader.
-const EVERYTHING = true;
 
 /// Half the width at the water, the height of the roof, half the length, and how far the way through bends aside.
 fn archShape(i: i32) -> vec4f { return select(vec4f(56.0, 84.0, 70.0, 0.0), vec4f(42.0, 62.0, 150.0, 24.0), i == 1); }
@@ -32,7 +30,7 @@ fn archAhead(p: vec3f, dir: vec3f) -> i32 {
 fn archAxes(p: vec2f, i: i32) -> vec2f {
   let arch = frame.arches[i];
   let o = p - arch.xy;
-  return vec2f(dot(o, vec2f(-arch.w, arch.z)), dot(o, arch.zw));
+  return vec2f(dot(o, turned(arch.zw)), dot(o, arch.zw));
 }
 
 /// Metres to the walls and the roof around a point within an arch, negative in the rock, and the

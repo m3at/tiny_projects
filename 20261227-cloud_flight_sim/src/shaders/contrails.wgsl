@@ -1,15 +1,10 @@
 // White lines in the sky: condensation trails of the engines, and the cores of the vortices that
 // wingtips and propeller blades shed. Each strand is a ribbon that always faces the camera.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(62) var resolvedDistance: texture_2d<f32>;
 
 // Strands along the path come from the wingtips, then the engines. The propeller's blades follow.
 const WINGTIPS = 2u;
 const PATH_STRANDS = 4u;
-// From the middle of either aircraft to its wingtips, in metres.
-const TIP = 5.1;
-const TIP_HEIGHT = vec2f(0.46, -0.03);
 
 struct ContrailVarying {
   @builtin(position) position: vec4f,
@@ -55,18 +50,21 @@ fn moistness(p: vec3f, reach: f32) -> f32 {
 fn propellerStrand(piece: u32, blade: u32) -> Strand {
   let along = min(f32(piece) * 0.16, 11.0);
   let airframe = aircraft.parts[0];
-  let turn = 2.0 * PI * (f32(blade) / 3.0 - along / 6.0) - aircraft.spin;
-  let position = airframe * vec4f(1.08 * cos(turn), 1.08 * sin(turn), along - 3.8, 1.0);
-  let aft = airframe * vec4f(1.13 * sin(turn), -1.13 * cos(turn), 1.0, 0.0);
-  let depth = 0.6 * sq(1.0 - along / 11.0) * max(moistness(position.xyz, 160.0), falloff(20.0, 80.0, altitudeAt(position.xyz)));
+  let hub = aircraft.propellers[blade / u32(aircraft.blades)];
+  let turn = 2.0 * PI * (f32(blade) / aircraft.blades - along / 6.0) - aircraft.spin;
+  let reach = 0.965 * hub.w;
+  let position = airframe * vec4f(hub.xyz + vec3f(reach * cos(turn), reach * sin(turn), along + 0.05), 1.0);
+  let aft = airframe * vec4f(1.05 * reach * sin(turn), -1.05 * reach * cos(turn), 1.0, 0.0);
+  // Blades that push slow air along shed too little to see.
+  let brisk = select(smoothstep(45.0, 80.0, trail[0].speed), 1.0, aircraft.model == MODEL_PROPELLER);
+  let depth = 0.6 * brisk * sq(1.0 - along / 11.0) * max(moistness(position.xyz, 160.0), falloff(20.0, 80.0, altitudeAt(position.xyz)));
   return Strand(position.xyz, normalize(aft.xyz), 0.025 + 0.007 * along, depth, 0.0, vec2f(along, 1e3));
 }
 
 fn pathStrand(piece: u32, strand: u32) -> Strand {
   let i = min(piece / TRAIL_PIECES, TRAIL_POINTS - 2u);
   let f = f32(piece - i * TRAIL_PIECES) / f32(TRAIL_PIECES);
-  let a = trail[i];
-  let b = trail[i + 1u];
+  let craft = trailBetween(i, f);
   let near = drifted(i32(i));
   let far = drifted(i32(i) + 1);
   let reach = distance(near, far);
@@ -77,13 +75,11 @@ fn pathStrand(piece: u32, strand: u32) -> Strand {
   var p = near * (2.0 * f3 - 3.0 * f2 + 1.0) + leaving * (f3 - 2.0 * f2 + f)
     + far * (3.0 * f2 - 2.0 * f3) + arriving * (f3 - f2);
   let aft = normalize(mix(leaving, arriving, f) + (far - near) + vec3f(0.0, 1e-4, 0.0));
-  let right = normalize(mix(a.right, b.right, f));
+  let right = craft.right;
   let up = cross(right, -aft);
 
-  let age = mix(a.age, b.age, f);
-  let along = mix(a.travelled, b.travelled, f);
-  let load = mix(a.load, b.load, f);
-  let jet = mix(a.jet, b.jet, f);
+  let age = craft.age;
+  let along = craft.travelled;
   let hand = select(-1.0, 1.0, (strand & 1u) == 1u);
   let sway = vec2f(sin(along / 13.0 + hand) + sin(along / 31.0), sin(along / 17.0) + sin(along / 29.0 + hand));
   var radius: f32;
@@ -91,14 +87,14 @@ fn pathStrand(piece: u32, strand: u32) -> Strand {
   if (strand < WINGTIPS) {
     // Moist air near clouds condenses at a mere tug on the stick.
     let moist = moistness(p, 350.0);
-    let pull = smoothstep(2.6 - 1.3 * moist, 5.5 - 2.5 * moist, load * mix(1.7, 1.0, jet));
-    p += right * hand * TIP + up * mix(TIP_HEIGHT.x, TIP_HEIGHT.y, jet) + (right * hand * sway.x + up * sway.y) * 0.11 * min(age, 12.0) - up * age * 0.8;
+    let pull = smoothstep(2.6 - 1.3 * moist, 5.5 - 2.5 * moist, craft.load * mix(1.7, 1.0, craft.jet));
+    p += right * hand * craft.tip.x + up * craft.tip.y + (right * hand * sway.x + up * sway.y) * 0.11 * min(age, 12.0) - up * age * 0.8;
     radius = 0.06 + 0.07 * age;
     depth = 1.0 * pull * exp(-age / 14.0);
   } else {
     p += right * hand * (0.8 + 4.0 * (1.0 - exp(-0.25 * age))) + (right * sway.x + up * sway.y) * 0.16 * min(age, 20.0) - up * age * 0.5;
     radius = 0.5 + 1.2 * sqrt(age) + 0.35 * age;
-    depth = 1.6 * jet * exp(-age / 24.0) * smoothstep(150.0, 700.0, altitudeAt(p)) * smoothstep(0.1, 0.5, age);
+    depth = 1.6 * craft.jet * exp(-age / 24.0) * smoothstep(150.0, 700.0, altitudeAt(p)) * smoothstep(0.1, 0.5, age);
   }
   depth *= falloff(f32(TRAIL_POINTS) * 0.75, f32(TRAIL_POINTS) - 2.0, f32(i) + f);
 
@@ -143,9 +139,9 @@ fn contrailFragment(in: ContrailVarying) -> @location(0) vec4f {
   var density = sq(1.0 - u * u);
   if (in.strand < WINGTIPS || in.strand >= PATH_STRANDS) {
     let twist = cos(in.along.x * 0.9 + 2.0 * asin(clamp(u, -1.0, 1.0)));
-    let wisps = textureSampleLevel(detailTile, linearRepeat, vec3f(in.along.x / 60.0, u * 0.1, 0.3), 0.0).g;
+    let wisps = detailAt(vec3f(in.along.x / 60.0, u * 0.1, 0.3), 0.0).g;
     density *= (1.0 + 0.4 * twist * falloff(60.0, 300.0, range)) * mix(1.0, smoothstep(0.35, 0.85, wisps) * 1.5, saturate(in.age / 8.0));
-    density *= smoothstep(0.0, 1.2, in.along.y - select(0.4, 3.2, aircraft.jet == 1u));
+    density *= smoothstep(0.0, 1.2, in.along.y - select(0.4, 3.2, aircraft.model == MODEL_JET));
   } else {
     let at = vec3f(in.along.x, u * in.radius, f32(in.strand) * 40.0);
     let broad = textureSampleLevel(detailTile, linearRepeat, at.xzy / 211.0, mip(range, 211.0)).r;
@@ -156,13 +152,7 @@ fn contrailFragment(in: ContrailVarying) -> @location(0) vec4f {
   }
   let opacity = 1.0 - exp(-in.depth * density);
 
-  // Hidden by whatever is nearer, for clouds in proportion to how much of them is in front.
-  let clouds = textureSampleLevel(resolvedClouds, linearClamp, uv, 0.0);
-  let texel = vec2u(uv * frame.size);
-  let cloudAt = textureLoad(resolvedDistance, texel, 0).r;
-  let hidden = smoothstep(0.93, 1.07, range / cloudAt);
-  let ground = textureLoad(surfaceDistance, texel, 0).r;
-  let seen = mix(1.0, clouds.a, hidden) * step(range, ground);
+  let seen = cloudsBefore(uv, range).a * step(range, surfaceAt(uv));
 
   let mu = dot(view, frame.light);
   let phase = mix(henyeyGreenstein(mu, 0.75), henyeyGreenstein(mu, -0.1), 0.5);

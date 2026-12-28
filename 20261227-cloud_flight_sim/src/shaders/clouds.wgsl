@@ -8,10 +8,18 @@
 //              b = billow amplitude (m), a = height above the condensation level (m)
 //   lightField: r = optical depth to the sun, g = to the zenith, b = to the ground
 
-@group(0) @binding(30) var clipField: texture_3d<f32>;
-@group(0) @binding(31) var lightField: texture_3d<f32>;
-@group(0) @binding(32) var shapeTile: texture_3d<f32>;
-@group(0) @binding(33) var detailTile: texture_3d<f32>;
+var clipField: texture_3d<f32>;
+var lightField: texture_3d<f32>;
+var shapeTile: texture_3d<f32>;
+var detailTile: texture_3d<f32>;
+
+/// Noise from a tile, blurred so that nothing smaller than so many of its texels remains.
+fn shapeAt(p: vec3f, texels: f32) -> vec4f {
+  return textureSampleLevel(shapeTile, linearRepeat, p, log2(max(texels, 1.0)));
+}
+fn detailAt(p: vec3f, texels: f32) -> vec4f {
+  return textureSampleLevel(detailTile, linearRepeat, p, log2(max(texels, 1.0)));
+}
 
 const CLIP_LEVELS = 5u;
 const CLIP_SIZE = 256.0;
@@ -112,7 +120,7 @@ struct CloudSample {
 fn emptySpace(gap: f32) -> CloudSample { return CloudSample(0.0, gap, 0.0, vec2f(0.0), 0.0); }
 
 fn sampleShape(c: vec3f) -> vec4f {
-  return textureSampleLevel(shapeTile, linearRepeat, c / SHAPE_PERIOD, 0.0);
+  return shapeAt(c / SHAPE_PERIOD, 0.0);
 }
 
 /// Displacement of the envelope in units of the billow amplitude, within about ±0.55.
@@ -143,7 +151,7 @@ fn sampleCloud(c: vec3f, level: u32, footprint: f32) -> CloudSample {
   let warp = (shape.gab - 0.5) * 90.0;
   // Texels of the detail are as wide as pixels of the march, which are twice as wide as those of the screen.
   let texels = 2.0 * footprint * TILE_SIZE;
-  let detail = textureSampleLevel(detailTile, linearRepeat, (c + warp) / DETAIL_PERIOD, log2(max(texels / DETAIL_PERIOD, 1.0)));
+  let detail = detailAt((c + warp) / DETAIL_PERIOD, texels / DETAIL_PERIOD);
   // Crowns boil into billows; bases, lee sides and whatever dissolves shred into wisps.
   let boil = smoothstep(20.0, 70.0, field.b);
   let crisp = boil * smoothstep(0.0, 60.0, field.a);
@@ -153,13 +161,13 @@ fn sampleCloud(c: vec3f, level: u32, footprint: f32) -> CloudSample {
   // The finest billows cannot reach points this far outside the surface, nor be seen deep inside.
   let depth = DETAIL_AMPLITUDE * relief - d;
   if (footprint < FINE_FOOTPRINT && depth > -0.17 * DETAIL_AMPLITUDE && depth < 60.0) {
-    let fine = textureSampleLevel(detailTile, linearRepeat, (c + warp * 0.3).zxy / FINE_PERIOD, log2(max(texels / FINE_PERIOD, 1.0)));
+    let fine = detailAt((c + warp * 0.3).zxy / FINE_PERIOD, texels / FINE_PERIOD);
     let near = falloff(FINE_FOOTPRINT * 0.4, FINE_FOOTPRINT, footprint);
     let bump = near * (mix(fine.g * 0.8, fine.r, crisp) - 0.45);
     relief += 0.3 * scale * bump;
     fold += 0.6 * bump;
     if (footprint < FINEST_FOOTPRINT) {
-      let finest = textureSampleLevel(detailTile, linearRepeat, (c + warp * 0.1).yzx / FINEST_PERIOD, log2(max(texels / FINEST_PERIOD, 1.0)));
+      let finest = detailAt((c + warp * 0.1).yzx / FINEST_PERIOD, texels / FINEST_PERIOD);
       let bump = falloff(FINEST_FOOTPRINT * 0.4, FINEST_FOOTPRINT, footprint) * (mix(finest.g * 0.8, finest.r, crisp) - 0.45);
       relief += 0.08 * scale * bump;
       fold += 0.6 * bump;

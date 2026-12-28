@@ -8,7 +8,7 @@ struct Ambient {
 /// The light from above at a camera-relative point on the sea or land, which is not the same everywhere
 /// below the great storm. Some of it comes in from the side.
 fn skyOver(p: vec3f) -> vec3f {
-  if (frame.tempest.w == 0.0) { return ambient.sky; }
+  if (tempestPresence() == 0.0) { return ambient.sky; }
   let gloom = tempestGloom(p);
   let sky = ambient.sky / belowTempest(tempestGloom(vec3f(0.0)));
   return mix(sky, vec3f(luminance(sky)), 0.8 * gloom) * mix(vec3f(1.0), vec3f(0.32, 0.46, 0.42), gloom);

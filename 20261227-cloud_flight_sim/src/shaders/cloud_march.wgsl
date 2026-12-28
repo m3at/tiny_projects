@@ -1,9 +1,8 @@
 // Low-resolution ray march through the cloud field. cloud_resolve.wgsl turns successive jittered
 // frames of this into a full-resolution image.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
-@group(0) @binding(45) var<storage, read> cloudBounds: array<Bounds>;
+var<storage, read> ambient: Ambient;
+var<storage, read> cloudBounds: array<Bounds>;
 
 // Rays stop once less than this gets through.
 const MIN_TRANSMITTANCE = 0.06;
@@ -12,7 +11,7 @@ const MIN_TRANSMITTANCE = 0.06;
 /// Also returns how light the wall is. Real light evens out deep inside a cloud, where nothing would
 /// tell the tunnel from fog, so creases and the side away from the sun are darkened by hand.
 fn carve(cloud: ptr<function, CloudSample>, c: vec3f, wash: Wash) -> f32 {
-  let fray = textureSampleLevel(detailTile, linearRepeat, c / 128.0, 0.0).rg - vec2f(0.5, 0.6);
+  let fray = detailAt(c / 128.0, 0.0).rg - vec2f(0.5, 0.6);
   let wall = wash.wall + 26.0 * fray.x + 10.0 * fray.y;
   let outside = smoothstep(-2.0, 6.0, wall);
   let rim = wash.strength * exp(-max(wall, 0.0) / 12.0);
@@ -23,13 +22,13 @@ fn carve(cloud: ptr<function, CloudSample>, c: vec3f, wash: Wash) -> f32 {
 
 @fragment
 fn marchClouds(in: FullscreenVarying) -> CloudLayer {
-  let uv = in.uv + frame.cloudJitter / frame.cloudSize;
+  let uv = in.uv + frame.jitter / frame.cloudSize;
   let dir = viewRay(uv);
   let clear = CloudLayer(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(CLOUD_RANGE));
 
   let layer = cloudLayer(dir);
   var t = layer.x;
-  let surface = textureLoad(surfaceDistance, vec2u(clamp(uv, vec2f(0.0), vec2f(0.9999)) * frame.size), 0).r;
+  let surface = surfaceAt(uv);
   let end = min(layer.y, surface);
   if (t >= end) { return clear; }
 
@@ -47,9 +46,8 @@ fn marchClouds(in: FullscreenVarying) -> CloudLayer {
     + aircraftGlow(strobe()) * 0.04;
 
   var through = 1.0;
-  var light = vec3f(0.0);
-  var distance = 0.0;
-  var weight = 0.0;
+  // Radiance and distance, weighted by how much of them is seen.
+  var seen = vec4f(0.0);
   var first = true;
   var steps = 0;
   var lit = vec3f(0.0);
@@ -110,8 +108,6 @@ fn marchClouds(in: FullscreenVarying) -> CloudLayer {
       first = false;
       refresh = true;
     }
-    let stepThrough = exp(-cloud.density * crispness * EXTINCTION * stride);
-
     // Light varies slowly enough within a cloud for two samples to share it, except in the tunnel.
     if (refresh) {
       var tauSun = sunOpticalDepth(c, level, footprint, noise);
@@ -141,23 +137,16 @@ fn marchClouds(in: FullscreenVarying) -> CloudLayer {
       source += lamp * exp(-length(away) / 45.0 * frame.night) / (30.0 + dot(away, away));
     }
 
-    let absorbed = through * (1.0 - stepThrough);
-    light += absorbed * source * relit;
-    distance += absorbed * t;
-    weight += absorbed;
-    through *= stepThrough;
+    let absorbed = through * (1.0 - exp(-cloud.density * crispness * EXTINCTION * stride));
+    seen += absorbed * vec4f(source * relit, t);
+    through -= absorbed;
     t += stride;
   }
-  if (weight <= 0.0) { return clear; }
-  distance /= weight;
-  if (through < MIN_TRANSMITTANCE) {
-    // Whatever the ray would still have met is taken to look like the rest.
-    light /= 1.0 - through;
-    through = 0.0;
-  }
-
-  let haze = aerialPerspective(uv, distance);
-  let fade = falloff(CLOUD_RANGE * 0.75, CLOUD_RANGE, distance);
-  let opacity = (1.0 - through) * fade;
-  return CloudLayer(vec4f((light * haze.a + haze.rgb * (1.0 - through)) * fade, 1.0 - opacity), vec4f(distance));
+  if (through > 0.9999) { return clear; }
+  seen /= 1.0 - through;
+  // Whatever the ray would still have met is taken to look like the rest.
+  if (through < MIN_TRANSMITTANCE) { through = 0.0; }
+  let haze = aerialPerspective(uv, seen.w);
+  let opacity = (1.0 - through) * falloff(CLOUD_RANGE * 0.75, CLOUD_RANGE, seen.w);
+  return CloudLayer(vec4f((seen.rgb * haze.a + haze.rgb) * opacity, 1.0 - opacity), vec4f(seen.w));
 }

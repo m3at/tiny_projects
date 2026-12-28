@@ -12,7 +12,7 @@ struct Canopy {
   wind: f32,
 }
 
-@group(0) @binding(112) var<uniform> canopy: Canopy;
+var<uniform> canopy: Canopy;
 
 struct DropVarying {
   @builtin(position) position: vec4f,

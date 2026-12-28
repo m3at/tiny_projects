@@ -7,13 +7,13 @@
 
 // Height in 16 bits, distance to the shore in 15, and whether towers stand here, of bricks with some of
 // their surroundings.
-@group(0) @binding(37) var<storage, read_write> raw: array<u32>;
+var<storage, read_write> raw: array<u32>;
 // Decimetres from the sea floor to the highest point of each block, see summitAt.
-@group(0) @binding(49) var<storage, read_write> summits: array<atomic<u32>>;
-@group(0) @binding(47) var coverOut: texture_storage_2d_array<rgba8unorm, write>;
-@group(0) @binding(36) var fieldOut: texture_storage_2d_array<rgba16float, write>;
+var<storage, read_write> summits: array<atomic<u32>>;
+var coverOut: texture_storage_2d_array<rgba8unorm, write>;
+var fieldOut: texture_storage_2d_array<rgba16float, write>;
 // The field two levels up, which is resident well beyond the bricks of this one.
-@group(0) @binding(46) var wider: texture_2d_array<f32>;
+var wider: texture_2d_array<f32>;
 
 const TERRAIN_BRICK = 64u;
 const RIM = 4u;
@@ -37,7 +37,7 @@ struct Ground {
 
 /// The higher of two reliefs, blended where they are within `soft` metres of each other.
 fn higher(a: Relief, b: Relief, soft: f32) -> Relief {
-  let t = clamp(0.5 + 0.5 * (a.height - b.height) / soft, 0.0, 1.0);
+  let t = saturate(0.5 + 0.5 * (a.height - b.height) / soft);
   return Relief(mix(b.height, a.height, t) + soft * t * (1.0 - t), mix(b.slope, a.slope, t));
 }
 
@@ -87,7 +87,7 @@ struct Gullies {
 
 fn cutGullies(uncut: Relief, fall: vec2f, p: vec2f, width: f32, strength: f32, seed: i32) -> Gullies {
   let steepness = length(fall);
-  let side = vec2f(-fall.y, fall.x) / max(steepness, 1e-4);
+  let side = turned(fall) / max(steepness, 1e-4);
   // Neither the distances between them nor their depths are even.
   let uneven = gradientNoise(p / (2.7 * width), seed);
   let s = stripes(p / width + 0.45 * uneven.yz, side, seed);
@@ -141,7 +141,7 @@ fn traitsOf(island: Island) -> Traits {
 fn inland(q: vec2f, t: Traits) -> f32 {
   let around = 1.0 - length(q) / t.radius;
   // Two headlands curl around the harbour and get thinner towards the tip.
-  let bay = vec2f(dot(q, t.lee) - t.radius - 90.0, dot(q, vec2f(-t.lee.y, t.lee.x)));
+  let bay = vec2f(dot(q, t.lee) - t.radius - 90.0, dot(q, turned(t.lee)));
   let turn = abs(atan2(bay.y, bay.x)) + 0.5 * t.wobble;
   let reach = 30.0 + 150.0 * smoothstep(0.5, 1.5, turn);
   let headland = (reach + 60.0 * t.wobble - sqrt(sq(length(bay) - 570.0 - 160.0 * t.wobble) + 900.0) - 260.0 * falloff(0.3, 0.7, turn)) * 1.5 / t.radius;
@@ -161,7 +161,7 @@ fn profile(q: vec2f, t: Traits) -> f32 {
 }
 
 fn canyonFloor(q: vec2f, t: Traits) -> f32 {
-  return mix(-14.0, t.saddle, falloff(0.25, 0.8, abs(dot(q, vec2f(-t.across.y, t.across.x))) / t.radius));
+  return mix(-14.0, t.saddle, falloff(0.25, 0.8, abs(dot(q, turned(t.across))) / t.radius));
 }
 
 /// Metres along the canyon to the nearest of its waterfalls, on this side of it.
@@ -178,7 +178,7 @@ fn fallAt(along: f32, side: f32, t: Traits) -> f32 {
 /// The pass: a winding canyon wide enough to fly through, from sea to sea. Also tells how far it is to
 /// a waterfall, along the canyon and from the foot of the wall inwards.
 fn canyon(q: vec2f, t: Traits) -> vec3f {
-  let along = dot(q, vec2f(-t.across.y, t.across.x));
+  let along = dot(q, turned(t.across));
   let c = dot(q, t.across) - t.offset + t.radius * 0.11 * sin(along / t.radius * 3.6 + t.peak);
   let fall = fallAt(along + 9.0 * sin(c / 37.0), c, t);
   // Falling water wears a niche into the wall.
@@ -231,7 +231,7 @@ fn ridgedIsland(p: vec2f, island: Island, texel: f32) -> Ground {
   let radius = t.radius;
 
   // Bends the coast into capes and bays, except around the harbour, which has to stay where it is.
-  let bay = vec2f(dot(o, t.lee) - radius, dot(o, vec2f(-t.lee.y, t.lee.x)));
+  let bay = vec2f(dot(o, t.lee) - radius, dot(o, turned(t.lee)));
   let bent = smoothstep(500.0, 1500.0, length(bay)) * min(radius / 2500.0, 1.0);
   let a = gradientNoise(p / 2300.0, 201);
   let b = gradientNoise(p / 2300.0, 202);
@@ -304,7 +304,7 @@ fn ridgedIsland(p: vec2f, island: Island, texel: f32) -> Ground {
       // Waterfalls come out of a valley that hangs high above the canyon.
       let aside = gorge.y / 150.0;
       let asideSlope = bend * (vec2f(east.y, south.y) - gorge.y) / e / 150.0;
-      let behind = clamp((wall - relief.height) / REACH, 0.0, 1.0);
+      let behind = saturate((wall - relief.height) / REACH);
       let behindSlope = 6.0 * behind * (1.0 - behind) * (side - relief.slope) / REACH;
       let near = falloff(0.0, 1.0, behind);
       let valley = 0.45 * exp(-aside * aside);
@@ -467,7 +467,7 @@ fn karst(p: vec2f, island: Island) -> Ground {
   for (var i = 0; i < ARCHES; i++) {
     let arch = archOf(island, i);
     let o = p - arch.xy;
-    let s = vec2f(dot(o, vec2f(-arch.w, arch.z)), dot(o, arch.zw));
+    let s = vec2f(dot(o, turned(arch.zw)), dot(o, arch.zw));
     way = min(way, length(vec2f(s.x, max(abs(s.y) - 420.0, 0.0))));
     let shape = archShape(i);
     // A fin or a ridge, whose ends lean and whose crest is higher than the roof.
@@ -480,7 +480,7 @@ fn karst(p: vec2f, island: Island) -> Ground {
     let aside = s.x / half.x;
     let crest = shape.y * (1.4 + 0.75 * smoothstep(-0.2, 0.75, aside) - 0.95 * smoothstep(0.7, 1.0, aside) - 0.7 * smoothstep(0.5, 1.0, -aside) + (0.25 + 0.9 * pillar) * coarse) + 14.0 * rough;
     let wall = 7.0 * (1.0 + 0.5 * rough) * within;
-    let t = clamp(0.5 + (crest - wall) / 24.0, 0.0, 1.0);
+    let t = saturate(0.5 + (crest - wall) / 24.0);
     height = max(height, select(-1.0 - 5.0 * exp(within / 7.0) + 0.16 * within, mix(crest, wall, t) - 12.0 * t * (1.0 - t) - 6.0, within > 0.0));
   }
   for (var k = 0; k < 9; k++) {
@@ -494,7 +494,7 @@ fn karst(p: vec2f, island: Island) -> Ground {
     let v = q - middle;
     // Most follow the folds of the rock.
     let along = vec2f(sin(2.0 * h.w - 1.0), cos(2.0 * h.w - 1.0));
-    let s = vec2f(dot(v, along), dot(v, vec2f(-along.y, along.x)));
+    let s = vec2f(dot(v, along), dot(v, turned(along)));
     // The middle of the field has the largest.
     var size = mix(30.0, 84.0, g.x * g.x) * (1.2 - 0.5 * far);
     var tall = min(30.0 + size * mix(1.3, 3.2, g.y), 260.0);
@@ -522,7 +522,7 @@ fn karst(p: vec2f, island: Island) -> Ground {
       let wall = min(climb, max(ledge, climb - steep * 22.0 * max(coarse + rough + 0.1, 0.0)));
       // Broken up into several heads.
       let dome = tall * (1.0 - 0.45 * sq(max(1.0 - within / size, 0.0)) + 0.75 * coarse + 0.3 * rough);
-      let t = clamp(0.5 + (dome - wall) / 24.0, 0.0, 1.0);
+      let t = saturate(0.5 + (dome - wall) / 24.0);
       height = max(height, mix(dome, wall, t) - 12.0 * t * (1.0 - t));
     } else {
       // A shelf of coral, washed out along the rock.

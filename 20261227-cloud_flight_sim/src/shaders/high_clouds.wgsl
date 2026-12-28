@@ -22,7 +22,7 @@ const CELL_EXTINCTION = 0.014;
 const CORE_EXTINCTION = 0.025;
 
 fn planar(p: vec2f, slice: f32) -> vec4f {
-  return textureSampleLevel(shapeTile, linearRepeat, vec3f(p, slice), 0.0);
+  return shapeAt(vec3f(p, slice), 0.0);
 }
 
 /// Lays one cloud over another. Light is in rgb, dimmed by the opacity in a.
@@ -36,9 +36,15 @@ fn slab(dir: vec3f, low: f32, high: f32) -> vec2f {
   return vec2f(select(0.0, floor_.y, frame.altitude < low), select(roof.y, floor_.x, floor_.x > 0.0));
 }
 
+/// Distance at which a ray first meets a height from below or above.
+fn crossing(dir: vec3f, height: f32) -> f32 {
+  let hit = intersectShell(dir, height);
+  return select(hit.x, hit.y, frame.altitude < height);
+}
+
 /// The great storm leaves no room for others.
 fn besideTempest(p: vec2f) -> f32 {
-  return min(4.0 * frame.tempest.w, 1.0) * falloff(130.0, 170.0, length(p - frame.cirrusCamera - frame.tempest.xy / 1000.0));
+  return min(4.0 * tempestPresence(), 1.0) * falloff(130.0, 170.0, length(p - frame.cirrusCamera - frame.tempest.xy / 1000.0));
 }
 
 /// Fibrous high ice clouds, combed out along the upper wind. Without `fine` only broad fibres remain.
@@ -93,17 +99,14 @@ fn iceLight(dir: vec3f) -> vec3f {
 }
 
 fn iceSheet(dir: vec3f, end: f32) -> vec2f {
-  var hit = intersectShell(dir, ICE_ALTITUDE);
-  var t = select(hit.x, hit.y, frame.altitude < ICE_ALTITUDE);
+  var t = crossing(dir, ICE_ALTITUDE);
   if (t <= 0.0 || t > end) { return vec2f(0.0); }
   // From the ground the relief would not show. Rays flatter than its slopes would cross it several times,
   // which curls fibres up into marble.
   let relief = smoothstep(3000.0, 6500.0, frame.altitude) * smoothstep(0.0, 0.7, abs(dir.y));
   if (relief > 0.0) {
     for (var i = 0; i < 2; i++) {
-      let height = mix(ICE_ALTITUDE, iceHeight(dir.xz * t / 1000.0 + frame.cirrusCamera), relief);
-      hit = intersectShell(dir, height);
-      let closer = select(hit.x, hit.y, frame.altitude < height);
+      let closer = crossing(dir, mix(ICE_ALTITUDE, iceHeight(dir.xz * t / 1000.0 + frame.cirrusCamera), relief));
       if (closer > 0.0) { t = closer; }
     }
   }
@@ -134,7 +137,7 @@ fn iceVolume(dir: vec3f, end: f32, noise: f32) -> vec3f {
     // Ice falls out of the veil in trails that the wind shears.
     var depth = iceDepth(p + vec2f(0.83, 0.55) * above * 0.0022, t < 9000.0);
     if (t < 6000.0) {
-      let wisps = textureSampleLevel(detailTile, linearRepeat, vec3f(p.x, above / 1000.0, p.y) * vec3f(0.6, 2.2, 0.6), log2(max(t / 400.0, 1.0)));
+      let wisps = detailAt(vec3f(p.x, above / 1000.0, p.y) * vec3f(0.6, 2.2, 0.6), t / 400.0);
       depth *= mix(1.0, 2.2 * smoothstep(0.25, 0.8, wisps.g * 0.6 + wisps.b * 0.5), falloff(2000.0, 6000.0, t));
     }
     let extinction = ICE_EXTINCTION * depth * exp(-0.5 * sq(above / ICE_SPREAD)) / (ICE_SPREAD * 2.507);
@@ -220,7 +223,7 @@ fn cellDepth(rows: Rows, p: vec2f, t: f32) -> f32 {
 fn cellBumps(rows: Rows, q: vec2f, t: f32) -> f32 {
   let billows = planar(vec2f(dot(q, vec2f(0.255, -0.231)), dot(q, vec2f(0.291, 0.322))), 0.3);
   let domes = mix(billows.b, billows.r, rows.size);
-  let ragged = textureSampleLevel(detailTile, linearRepeat, vec3f(q / 1.3, 0.15), log2(max(t / 6000.0, 1.0)));
+  let ragged = detailAt(vec3f(q / 1.3, 0.15), t / 6000.0);
   return domes * 1.15 + 0.25 * ragged.r + 0.2 * ragged.g;
 }
 
@@ -241,8 +244,7 @@ fn cellLight(dir: vec3f, depth: f32, shade: f32) -> vec3f {
 fn towardsLight() -> vec2f { return frame.light.xz / max(abs(frame.light.y), 0.35); }
 
 fn cellSheet(dir: vec3f, end: f32, noise: f32, distance: ptr<function, f32>) -> vec4f {
-  let hit = intersectShell(dir, CELL_ALTITUDE);
-  let t = select(hit.x, hit.y, frame.altitude < CELL_ALTITUDE);
+  let t = crossing(dir, CELL_ALTITUDE);
   if (t <= 0.0 || t > min(end, 160000.0)) { return vec4f(0.0); }
   let p = dir.xz * t / 1000.0 + frame.cirrusCamera;
   let cover = cellCover(p);
@@ -308,20 +310,16 @@ fn cellVolume(dir: vec3f, end: f32, noise: f32, distance: ptr<function, f32>) ->
     let depth = cellDepth(rows, p, t);
     let height = altitudeAt(v) - CELL_ALTITUDE;
     let bulge = sqrt(depth) * select(CELL_BASE, CELL_TOP, height > 0.0) - abs(height);
-    if (bulge < -50.0) {
-      fine--;
-      leap = onward;
-      t += max(leap, stride);
-      continue;
+    var rough = 0.0;
+    var billows = 0.0;
+    if (bulge > -50.0) {
+      rough = detailAt(vec3f(p.x, height / 1000.0, p.y) / 0.6, t / 1200.0).r;
+      billows = 130.0 * (rough - 0.6) * smoothstep(0.0, 0.15, depth);
+      if (t < 1500.0) {
+        billows += 40.0 * (detailAt(vec3f(p.y, height / 1000.0, p.x) / 0.17, t / 350.0).r - 0.5) * falloff(700.0, 1500.0, t);
+      }
     }
-    let rough = textureSampleLevel(detailTile, linearRepeat, vec3f(p.x, height / 1000.0, p.y) / 0.6, log2(max(t / 1200.0, 1.0)));
-    var billows = 130.0 * (rough.r - 0.6) * smoothstep(0.0, 0.15, depth);
-    if (t < 1500.0) {
-      let fine = textureSampleLevel(detailTile, linearRepeat, vec3f(p.y, height / 1000.0, p.x) / 0.17, log2(max(t / 350.0, 1.0)));
-      billows += 40.0 * (fine.r - 0.5) * falloff(700.0, 1500.0, t);
-    }
-    let inside = bulge + billows;
-    let density = smoothstep(0.0, 30.0 + 0.02 * t, inside);
+    let density = smoothstep(0.0, 30.0 + 0.02 * t, bulge + billows);
     if (density <= 0.0) {
       fine--;
       leap = onward;
@@ -341,7 +339,7 @@ fn cellVolume(dir: vec3f, end: f32, noise: f32, distance: ptr<function, f32>) ->
     let tau = CORE_EXTINCTION * max(crown + billows - height, 0.0) * smoothstep(-0.1, 0.2, frame.light.y);
     // Slopes that turn away from the light and hollows between the domes are dim, as is what billows fold in.
     let rise = (crown - sqrt(depth) * CELL_TOP) / 100.0;
-    let facing = saturate(0.75 - 0.9 * rise) * clamp(1.0 + 1.6 * (rough.r - 0.5), 0.45, 1.25);
+    let facing = saturate(0.75 - 0.9 * rise) * clamp(1.0 + 1.6 * (rough - 0.5), 0.45, 1.25);
     let open = mix(0.45, 1.0, smoothstep(0.0, 0.8, height / CELL_TOP));
     let source = sun * (0.03 + 0.2 * facing * exp(-0.22 * tau) + direct * exp(-tau))
       + mix(ambient.ground, ambient.sky * open, saturate(0.45 + height / CELL_TOP * 0.5));
@@ -382,7 +380,7 @@ fn cap(dir: vec3f, end: f32, distance: ptr<function, f32>) -> vec4f {
   var result = vec4f(0.0);
   // A wavy outline, and bars across the wind.
   let toward = normalize(dir * length(frame.cap.xyz) - frame.cap.xyz + vec3f(0.0, 0.0, 1e-3));
-  let wavy = textureSampleLevel(detailTile, linearRepeat, toward * vec3f(0.16, 0.0, 0.16) + 0.3, 0.0);
+  let wavy = detailAt(toward * vec3f(0.16, 0.0, 0.16) + 0.3, 0.0);
   for (var i = 0; i < 2; i++) {
     let stacked = f32(i);
     let size = vec3f(0.8, 0.075, 1.25) * frame.cap.w * (1.0 - 0.38 * stacked);

@@ -4,7 +4,7 @@
 fn noctilucent(dir: vec3f) -> vec3f {
   let height = 83.0;
   let t = intersectShell(dir, height * 1000.0).y / 1000.0;
-  let at = vec3f(0.0, ATMO_BOTTOM + frame.altitude * 1e-3, 0.0) + dir * t;
+  let at = vec3f(0.0, radiusAt(frame.altitude), 0.0) + dir * t;
   let sunlit = transmittanceTo(ATMO_BOTTOM + height, dot(normalize(at), frame.sun));
   if (sunlit.b < 0.001) { return vec3f(0.0); }
   let p = dir.xz * t + vec2f(0.03, 0.05) * frame.time;

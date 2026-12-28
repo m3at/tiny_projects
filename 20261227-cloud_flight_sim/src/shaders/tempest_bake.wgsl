@@ -1,6 +1,6 @@
 // Bakes the shape of the great storm, a slice of height at a time, and the light within it.
 
-@group(0) @binding(83) var<uniform> tempestSlice: vec4u;
+var<uniform> tempestSlice: vec4u;
 
 /// Cross-section of the storm as (radius, height) in km, from the eye up its wall, over the top, out
 /// along the anvil and back under it.
@@ -19,7 +19,7 @@ fn profileDistance(p: vec2f) -> f32 {
     let a = PROFILE[i] * 1000.0;
     let e = b - a;
     let w = p - a;
-    let q = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+    let q = w - e * saturate(dot(w, e) / dot(e, e));
     nearest = min(nearest, dot(q, q));
     let crossing = vec3<bool>(p.y >= a.y, (p.y < b.y), (e.x * w.y > e.y * w.x));
     if (all(crossing) || !any(crossing)) { side = -side; }
@@ -29,8 +29,8 @@ fn profileDistance(p: vec2f) -> f32 {
 }
 
 /// Noise without what is finer than the cells of the volume, some 600 m.
-fn shapeAt(p: vec3f, period: f32) -> vec4f {
-  return textureSampleLevel(shapeTile, linearRepeat, p / period, log2(max(600.0 * 128.0 / period, 1.0)));
+fn shapeOver(p: vec3f, period: f32) -> vec4f {
+  return shapeAt(p / period, 600.0 * 128.0 / period);
 }
 
 fn blendMin(a: f32, b: f32, k: f32) -> f32 {
@@ -47,10 +47,10 @@ fn feederBands(p: vec3f, angle: f32, radius: f32) -> vec2f {
   let arm = floor(turns + 0.5);
   // The arms are 0.47 times as far apart as along a circle.
   let across = (turns - arm) * 2.0 * PI * radius / ARMS * 0.47;
-  let clumps = shapeAt(vec3f(p.x, 3000.0, p.z), 30000.0);
+  let clumps = shapeOver(vec3f(p.x, 3000.0, p.z), 30000.0);
   let vigour = smoothstep(0.32, 0.62, clumps.g) * smoothstep(18000.0, 23000.0, radius) * falloff(30000.0, 46000.0, radius);
   // Turrets of all heights, and gaps between them.
-  let turret = shapeAt(vec3f(p.x, 5000.0, p.z), 9500.0).r;
+  let turret = shapeOver(vec3f(p.x, 5000.0, p.z), 9500.0).r;
   let half = 400.0 + 900.0 * vigour * turret * (0.4 + clumps.r);
   let width = 1200.0 + 1200.0 * vigour * (0.4 + turret);
   // Ends sink away instead of being cut off, and then thin out, for sheets thinner than its cells would
@@ -67,7 +67,7 @@ fn towers(p: vec3f) -> f32 {
   var d = 1e9;
   for (var i = 0; i < 3; i++) { d = blendMin(d, distance(p, HEADS[i].xyz) - HEADS[i].w, 1500.0); }
   // Heads upon heads, nowhere round.
-  d -= (shapeAt(p, 21000.0).r - 0.45) * 5200.0 + (shapeAt(p.zxy, 9000.0).r - 0.45) * 2600.0;
+  d -= (shapeOver(p, 21000.0).r - 0.45) * 5200.0 + (shapeOver(p.zxy, 9000.0).r - 0.45) * 2600.0;
   for (var i = 0; i < 11; i++) {
     let h = hash22(vec2i(i, 3), 71);
     let angle = (f32(i) + 0.7 * h.x) * 2.0 * PI / 11.0;
@@ -94,10 +94,10 @@ fn bakeTempest(@builtin(global_invocation_id) id: vec3u) {
   // Drawn out along the spiral, as everything here is.
   let swirl = angle - 1.1 * log(radius / 20000.0);
   let s = vec3f(cos(swirl) * radius, height, sin(swirl) * radius);
-  let broad = shapeAt(s, 60000.0);
-  let lobes = shapeAt(s + vec3f(0.0, 7000.0, 0.0), 26000.0);
+  let broad = shapeOver(s, 60000.0);
+  let lobes = shapeOver(s + vec3f(0.0, 7000.0, 0.0), 26000.0);
   // The edge of the anvil streams out in plumes along the spiral.
-  let plumes = shapeAt(vec3f(cos(swirl), 0.0, sin(swirl)) * 24000.0, 26000.0);
+  let plumes = shapeOver(vec3f(cos(swirl), 0.0, sin(swirl)) * 24000.0, 26000.0);
   let anvil = smoothstep(23000.0, 32000.0, radius) * smoothstep(7800.0, 10500.0, height);
   // The body is a little out of round.
   // The wind aloft drives the anvil away from the highest tops.
@@ -134,7 +134,7 @@ fn bakeTempest(@builtin(global_invocation_id) id: vec3u) {
   // Between its bubbles and downdraughts the inside is far from even.
   let caverns = mix(1.0, smoothstep(0.32, 0.62, lobes.b), smoothstep(300.0, 1200.0, -d));
   // Low down it is torn, so that one sees something rush by in there.
-  let torn = mix(0.04, 0.3, smoothstep(0.35, 0.65, shapeAt(s, 5000.0).g));
+  let torn = mix(0.04, 0.3, smoothstep(0.35, 0.65, shapeOver(s, 5000.0).g));
   let inside = mix(mix(0.15, 1.0, caverns), torn, smoothstep(150.0, 600.0, -d) * falloff(5000.0, 7000.0, height));
   textureStore(volumeOut, texel, vec4f(d, ice * inside * mix(1.0, bands.y, feeding), amplitude, laminar));
 }

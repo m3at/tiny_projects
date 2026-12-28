@@ -35,8 +35,8 @@ fn islandIn(cell: vec2i) -> Island {
   if (h.w > 0.62) { return Island(); }
   let g = hash22(cell, 8);
   let centre = (vec2f(cell) + 0.5 + (h.xy - 0.5) * 0.62) * ISLAND_SPACING;
-  if (g.x >= 0.34 && g.z > 0.92) { return Island(centre, mix(2900.0, 3700.0, h.z), VOLCANO, g.w * 6.28319, g); }
+  if (g.x >= 0.34 && g.z > 0.92) { return Island(centre, mix(2900.0, 3700.0, h.z), VOLCANO, 2.0 * PI * g.w, g); }
   let radius = mix(1300.0, 3600.0, h.z * h.z);
-  if (g.x >= 0.34 && radius < 1350.0) { return Island(centre, mix(1500.0, 1950.0, g.y), KARST, g.w * 6.28319, g); }
-  return Island(centre, radius, select(RIDGES, ATOLL, g.x < 0.34), g.w * 6.28319, g);
+  if (g.x >= 0.34 && radius < 1350.0) { return Island(centre, mix(1500.0, 1950.0, g.y), KARST, 2.0 * PI * g.w, g); }
+  return Island(centre, radius, select(RIDGES, ATOLL, g.x < 0.34), 2.0 * PI * g.w, g);
 }

@@ -1,13 +1,12 @@
 // Marches the great storm and lays it behind, before or between the other clouds. A pass of its own,
 // so that weather without it pays nothing.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
-@group(0) @binding(42) var cloudColor: texture_2d<f32>;
-@group(0) @binding(43) var cloudDistance: texture_2d<f32>;
+var<storage, read> ambient: Ambient;
+var cloudColor: texture_2d<f32>;
+var cloudDistance: texture_2d<f32>;
 
 /// How far the storm has condensed, once the high clouds have made room for it.
-fn tempestFormed() -> f32 { return saturate((frame.tempest.w - 0.25) / 0.75); }
+fn tempestFormed() -> f32 { return saturate((tempestPresence() - 0.25) / 0.75); }
 
 /// Density at full detail, as `sampleCloud` returns it, of a point relative to the centre.
 fn sampleTempest(v: vec3f, footprint: f32) -> CloudSample {
@@ -23,14 +22,14 @@ fn sampleTempest(v: vec3f, footprint: f32) -> CloudSample {
 
   // Turns with the storm.
   let c = vec3f(cos(angle) * radius, v.y, sin(angle) * radius);
-  let shape = textureSampleLevel(shapeTile, linearRepeat, c / 11000.0, 0.0);
+  let shape = shapeAt(c / 11000.0, 0.0);
   let billow = shapeRelief(shape);
   var fold = billow;
   d -= field.b * billow * (1.0 - field.a) * (1.0 - hanging);
   if (field.a > 0.0) {
     // Around the axis in whole periods, and rising like a screw.
     let turn = angle / (2.0 * PI);
-    let sheet = textureSampleLevel(shapeTile, linearRepeat, vec3f(turn * 5.0, v.y / 5200.0 + turn, radius / 16000.0), 0.0);
+    let sheet = shapeAt(vec3f(turn * 5.0, v.y / 5200.0 + turn, radius / 16000.0), 0.0);
     // Plates that lean out further towards their upper edge, each made of thinner ones.
     let level = v.y + 2600.0 * turn + (sheet.g - 0.5) * 1800.0;
     let broad = fract(level / 2600.0);
@@ -40,7 +39,7 @@ fn sampleTempest(v: vec3f, footprint: f32) -> CloudSample {
     fold = mix(billow, 1.3 * plate + 0.8 * (sheet.r - 0.45), field.a);
   }
   if (hanging > 0.0) {
-    let pouch = textureSampleLevel(shapeTile, linearRepeat, c / 14000.0, 0.0).b - 0.45;
+    let pouch = shapeAt(c / 14000.0, 0.0).b - 0.45;
     d -= hanging * TEMPEST_POUCHES * pouch;
     fold = mix(fold, 1.4 * pouch, hanging);
   }
@@ -48,16 +47,16 @@ fn sampleTempest(v: vec3f, footprint: f32) -> CloudSample {
 
   // Each size of billows sits on the last, and is a third of it.
   let warp = (shape.gag - 0.5) * 450.0;
-  let lumps = shapeRelief(textureSampleLevel(shapeTile, linearRepeat, (c + warp).zxy / 3700.0, log2(max(footprint / 14.0, 1.0))));
+  let lumps = shapeRelief(shapeAt((c + warp).zxy / 3700.0, footprint / 14.0));
   d -= TEMPEST_LUMPS * boiling * lumps;
   fold += 0.5 * lumps * boiling;
   if (d > TEMPEST_DETAIL) { return emptySpace((d - TEMPEST_DETAIL) * 0.6 + 15.0); }
-  let detail = textureSampleLevel(detailTile, linearRepeat, (c + warp * 0.5) / 1100.0, log2(max(footprint / 4.3, 1.0)));
+  let detail = detailAt((c + warp * 0.5) / 1100.0, footprint / 4.3);
   // The plates look polished from close by without it.
   d -= TEMPEST_DETAIL * mix(boiling, 1.0, 0.7) * (detail.r - 0.45);
   fold += 0.5 * field.a * (detail.r - 0.45);
   if (footprint < 7.0 && d < TEMPEST_FINE) {
-    let fine = textureSampleLevel(detailTile, linearRepeat, (c + warp * 0.2).zxy / 300.0, log2(max(footprint / 1.2, 1.0)));
+    let fine = detailAt((c + warp * 0.2).zxy / 300.0, footprint / 1.2);
     d -= TEMPEST_FINE * (fine.r - 0.45) * falloff(2.5, 7.0, footprint);
   }
   let edge = smoothstep(0.0, 1.0, -d / (26.0 + footprint));
@@ -124,10 +123,10 @@ fn marchTempest(in: FullscreenVarying) -> CloudLayer {
   let texel = vec2i(in.position.xy);
   let others = textureLoad(cloudColor, texel, 0);
   let othersAt = textureLoad(cloudDistance, texel, 0).r;
-  let uv = in.uv + frame.cloudJitter / frame.cloudSize;
+  let uv = in.uv + frame.jitter / frame.cloudSize;
   let dir = viewRay(uv);
   let span = tempestSpan(dir);
-  let surface = textureLoad(surfaceDistance, vec2u(clamp(uv, vec2f(0.0), vec2f(0.9999)) * frame.size), 0).r;
+  let surface = surfaceAt(uv);
   var end = min(span.y, surface);
   if (others.a < 0.01) { end = min(end, othersAt); }
   var t = span.x;
@@ -141,9 +140,8 @@ fn marchTempest(in: FullscreenVarying) -> CloudLayer {
   let sky = mix(ambient.sky / hidden, vec3f(luminance(ambient.sky / hidden)), 0.75);
   let ground = mix(ambient.ground / hidden, vec3f(luminance(ambient.ground / hidden)), 0.75);
   var through = 1.0;
-  var light = vec3f(0.0);
-  var distance = 0.0;
-  var weight = 0.0;
+  // Radiance and distance, weighted by how much of them is seen.
+  var seen = vec4f(0.0);
   var first = true;
   var lit = vec3f(0.0);
   var refresh = true;
@@ -177,21 +175,14 @@ fn marchTempest(in: FullscreenVarying) -> CloudLayer {
     // Two samples share their light.
     if (refresh) { lit = tempestSource(v, p, cloud, footprint, fract(noise + 0.618 * f32(i)), mu, phase, sky, ground); }
     refresh = !refresh;
-    let stepThrough = exp(-cloud.density * TEMPEST_EXTINCTION * stride);
-    let absorbed = through * (1.0 - stepThrough);
-    light += absorbed * lit;
-    distance += absorbed * t;
-    weight += absorbed;
-    through *= stepThrough;
+    let absorbed = through * (1.0 - exp(-cloud.density * TEMPEST_EXTINCTION * stride));
+    seen += absorbed * vec4f(lit, t);
+    through -= absorbed;
     t += stride;
   }
-  if (weight <= 0.0) { return CloudLayer(others, vec4f(othersAt)); }
-  distance /= weight;
-  if (through <= 0.04) {
-    light /= 1.0 - through;
-    through = 0.0;
-  }
-  let haze = airTowards(uv, dir, distance);
-  let storm = vec4f(light * haze.a + haze.rgb * (1.0 - through), through);
-  return layClouds(storm, distance, others, othersAt);
+  if (through > 0.9999) { return CloudLayer(others, vec4f(othersAt)); }
+  seen /= 1.0 - through;
+  if (through <= 0.04) { through = 0.0; }
+  let haze = airTowards(uv, dir, seen.w);
+  return layClouds(vec4f((seen.rgb * haze.a + haze.rgb) * (1.0 - through), through), seen.w, others, othersAt);
 }

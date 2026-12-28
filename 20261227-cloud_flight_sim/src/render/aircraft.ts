@@ -1,20 +1,21 @@
-import { uniformData } from '../gpu/layout.ts';
+import { Uniform } from '../gpu/layout.ts';
+import { createMemory, createStorageTexture } from '../gpu/memory.ts';
 import {
   ComputeKernel,
+  compiled,
   OVER,
-  pipelinesReady,
   type RasterOptions,
   RasterPipeline,
   type Resources,
 } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import type { Affine } from '../linear/affine.ts';
 import * as affine from '../linear/affine.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import * as vec3 from '../linear/vec3.ts';
 import { ramp } from '../math.ts';
 import { aircraftShader, contrailShader, reflectionsShader } from '../shaders/index.ts';
-import type { AircraftModel } from '../sim/airframe.ts';
+import { AIRFRAMES, type AircraftModel, type Airframe, MODELS } from '../sim/airframe.ts';
 import { buildJet, CONE, flameBounds, NOZZLE, VAPOUR } from './aircraft-jet.ts';
 import {
   type AircraftMesh,
@@ -24,6 +25,8 @@ import {
   VERTEX_FLOATS,
 } from './aircraft-mesh.ts';
 import { buildPropeller } from './aircraft-propeller.ts';
+import { buildScooper } from './aircraft-scooper.ts';
+import { buildSeaplane } from './aircraft-seaplane.ts';
 import { TRAIL_PIECES, TRAIL_POINTS } from './trail.ts';
 
 export type AircraftPose = {
@@ -42,12 +45,15 @@ export type AircraftPose = {
   controls: Deflection;
   /** Load factor in g, which condenses vapour over the wings. */
   load: number;
+  /** How deep the hull is in the water, 1 afloat at rest. */
+  immersion: number;
 };
 
 /** Size of the panorama that the skin mirrors. Eight rows are rendered per frame. */
 const PANORAMA = [192, 64] as const;
-/** Seconds it takes to get wet inside a cloud, and to dry again. */
+/** Seconds it takes to get wet inside a cloud or in the sea, and to dry again. */
 const WET = { soak: 2, dry: 14 };
+const DIPPED = { soak: 0.15, dry: 16 };
 const SAMPLES = 4;
 const HDR: GPUTextureFormat = 'rgba16float';
 const DEPTH: GPUTextureFormat = 'depth32float';
@@ -84,61 +90,55 @@ const SURFACE = {
 
 const BUILDERS: Record<AircraftModel, () => AircraftMesh> = {
   propeller: buildPropeller,
+  seaplane: buildSeaplane,
+  scooper: buildScooper,
   jet: buildJet,
 };
 
-const shader = [
-  ...Object.entries(Material).map(([name, id]) => `const ${name.toUpperCase()} = ${id}u;`),
-  aircraftShader,
-].join('\n');
-
 type Model = AircraftMesh & { vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer };
+
+/** Moves on towards how wet the surroundings make something. */
+const soaked = (wet: number, target: number, { soak, dry }: typeof WET, dt: number) =>
+  wet + (target - wet) * (1 - Math.exp(-dt / (target > wet ? soak : dry)));
 
 /** Draws the aircraft over the finished scene with hardware multisampling. */
 export class AircraftRenderer {
   readonly views: Resources;
   readonly #device: GPUDevice;
   readonly #models = new Map<AircraftModel, Model>();
-  readonly #uniform;
-  readonly #uniformBuffer: GPUBuffer;
+  readonly #uniform: Uniform;
+  /** The same as seen from below the water, where a mirrored camera is. */
+  readonly #mirrored: GPUBufferBinding;
   readonly #backdrop: RasterPipeline;
   readonly #pipeline: RasterPipeline;
-  #glass?: RasterPipeline;
-  #reflect?: ComputeKernel;
-  #volumes?: RasterPipeline;
-  #contrails?: RasterPipeline;
+  /** What the first image does without. */
+  #additions?: Record<'glass' | 'volumes' | 'contrails', RasterPipeline> & {
+    reflect: ComputeKernel;
+  };
   #model: Model;
   #wet = 0;
+  #soaked = 0;
   #layers: AircraftMesh['layers'] = [];
 
   constructor(device: GPUDevice) {
     this.#device = device;
     this.#model = this.#load('propeller');
     // Building a mesh takes long enough to be felt when switching aircraft in flight.
-    requestIdleCallback(() => this.#load('jet'));
-    this.#uniform = uniformData(shader, 'aircraft');
-    this.#uniformBuffer = device.createBuffer({
-      size: this.#uniform.buffer.byteLength,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    const reflections = device.createTexture({
-      label: 'reflections',
-      size: [...PANORAMA],
-      format: HDR,
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-    });
+    for (const name of MODELS) requestIdleCallback(() => this.#load(name));
+    this.#uniform = new Uniform(device, aircraftShader, 'Aircraft');
+    this.#mirrored = this.#uniform.another();
     this.views = {
-      aircraft: { buffer: this.#uniformBuffer },
-      reflections: reflections.createView(),
+      aircraft: this.#uniform.binding,
+      reflections: createStorageTexture(device, PANORAMA).createView(),
     };
 
-    this.#backdrop = new RasterPipeline(device, shader, {
+    this.#backdrop = new RasterPipeline(device, aircraftShader, {
       fragment: 'sceneBackdrop',
       targets: [HDR],
       multisample: OVERLAY.multisample,
       depthStencil: { format: DEPTH, depthWriteEnabled: false, depthCompare: 'always' },
     });
-    this.#pipeline = new RasterPipeline(device, shader, {
+    this.#pipeline = new RasterPipeline(device, aircraftShader, {
       ...SURFACE,
       // Without blending, the GPU shades only what ends up visible.
       targets: [HDR],
@@ -149,13 +149,13 @@ export class AircraftRenderer {
 
   /** For all but the first image. */
   async compile() {
-    const glass = new RasterPipeline(this.#device, shader, {
+    const glass = new RasterPipeline(this.#device, aircraftShader, {
       ...SURFACE,
       targets: OVERLAY.targets,
       fragment: 'aircraftFragment',
       depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'greater' },
     });
-    const volumes = new RasterPipeline(this.#device, shader, {
+    const volumes = new RasterPipeline(this.#device, aircraftShader, {
       ...SURFACE,
       targets: OVERLAY.targets,
       fragment: 'volumeFragment',
@@ -170,40 +170,37 @@ export class AircraftRenderer {
       primitive: { topology: 'triangle-strip' },
       depthStencil: { format: DEPTH, depthWriteEnabled: false, depthCompare: 'greater' },
     });
-    await pipelinesReady(this.#device);
-    this.#glass = glass;
-    this.#volumes = volumes;
-    this.#reflect = reflect;
-    this.#contrails = contrails;
-  }
-
-  /** Multisampled attachments for a given output size; their contents never leave tile memory. */
-  createAttachments(size: [number, number]) {
-    const make = (format: GPUTextureFormat) =>
-      this.#device.createTexture({
-        size,
-        format,
-        sampleCount: SAMPLES,
-        usage: GPUTextureUsage.RENDER_ATTACHMENT,
-      });
-    return { color: make(HDR), depth: make(DEPTH) };
+    this.#additions = await compiled(this.#device, { glass, volumes, reflect, contrails });
   }
 
   /** Refreshes a part of the panorama, or all of it at once. */
-  reflect(encoder: GPUCommandEncoder, world: Resources, whole: boolean, profiler: Profiler) {
-    if (!this.#reflect) return;
-    const pass = encoder.beginComputePass(profiler.mark('aircraft'));
+  reflect(recorder: Recorder, world: Resources, whole: boolean) {
+    if (!this.#additions) return;
+    const pass = recorder.compute('reflectionsMain');
     const { reflections } = this.views as { reflections: GPUTextureView };
     const [width, height] = PANORAMA;
     const rows = whole ? height / 8 : 1;
-    this.#reflect.dispatch(pass, { ...world, reflectionsOut: reflections }, width / 8, rows);
+    this.#additions.reflect.dispatch(
+      pass,
+      { ...world, reflectionsOut: reflections },
+      width / 8,
+      rows,
+    );
     pass.end();
   }
 
-  /** `speed` is in m/s, `cloud` the density of the cloud around the aircraft. */
-  setPose(pose: AircraftPose, speed: number, cloud: number, output: [number, number], dt: number) {
+  /**
+   * `speed` is in m/s, `cloud` the density of the cloud around the aircraft, and `water` the height of the sea
+   * below it, relative to the camera, which `mirrored` tells how clearly to mirror it, from 0 to 1.
+   */
+  setPose(
+    pose: AircraftPose,
+    { speed, cloud, water, mirrored }: Record<'speed' | 'cloud' | 'water' | 'mirrored', number>,
+    output: [number, number],
+    dt: number,
+  ) {
     this.#model = this.#load(pose.model);
-    const { hinges, casters, hulls, layers } = this.#model;
+    const { hinges, casters, hulls, layers, propellers, blades } = this.#model;
     const { right, up, forward, offset } = pose;
     const airframe: Affine = [right, up, vec3.negate(forward), offset];
     const vapour = ramp(VAPOUR_LOAD.from, VAPOUR_LOAD.to, pose.load);
@@ -211,14 +208,15 @@ export class AircraftRenderer {
     const afterburner = jet ? pose.afterburner : 0;
     const { build, shed } = CONE_SPEED;
     const cone = jet ? ramp(...build, speed) * (1 - ramp(...shed, speed)) : 0;
-    const soaking = Math.min(cloud * 6, 1);
-    this.#wet +=
-      (soaking - this.#wet) * (1 - Math.exp(-dt / (soaking > this.#wet ? WET.soak : WET.dry)));
+    this.#wet = soaked(this.#wet, Math.min(cloud * 6, 1), WET, dt);
+    this.#soaked = soaked(this.#soaked, pose.immersion > 0 ? 1 : 0, DIPPED, dt);
+    const { hull }: Airframe = AIRFRAMES[pose.model];
+    const parts = (at: Affine) =>
+      [at, ...hinges.map((h) => affine.multiply(at, deflect(h, pose.controls)))].map(
+        affine.columns,
+      );
     this.#uniform.set({
-      parts: [
-        airframe,
-        ...hinges.map((h) => affine.multiply(airframe, deflect(h, pose.controls))),
-      ].map(affine.columns),
+      parts: parts(airframe),
       casters: casters.map(({ root, span, rootChord, tipChord }) => ({
         root,
         rootChord,
@@ -236,10 +234,21 @@ export class AircraftRenderer {
       afterburner,
       vapour,
       cone,
-      jet: jet ? 1 : 0,
+      model: MODELS.indexOf(pose.model),
+      propellers,
+      blades,
       cloud,
+      soaked: this.#soaked,
+      water,
+      mirrored,
+      hull: hull ? [hull.keel, hull.waterline, hull.beam / 2, hull.step] : [0, 0, 0, 0],
+      hullEnds: hull ? [hull.bow, hull.stern] : [0, 0],
     });
-    this.#device.queue.writeBuffer(this.#uniformBuffer, 0, this.#uniform.buffer);
+    if (mirrored > 0) {
+      const [x, y, z] = offset;
+      const below: Vec3 = [x, y - 2 * water, z];
+      this.#uniform.set({ parts: parts([right, up, vec3.negate(forward), below]) }, this.#mirrored);
+    }
 
     // Nearer layers have to come later.
     const strength: Partial<Record<number, number>> = {
@@ -253,6 +262,18 @@ export class AircraftRenderer {
       .sort((a, b) => distance(b) - distance(a));
   }
 
+  /** Where the right wingtip of an aircraft is: metres to the right and up. */
+  tipOf(name: AircraftModel) {
+    return this.#load(name).tip;
+  }
+
+  /** Draws what the water mirrors, for a camera below it. */
+  drawMirrored(pass: GPURenderPassEncoder, resources: Resources) {
+    const mirrored = { ...resources, aircraft: this.#mirrored };
+    this.#drawOpaque(pass, mirrored);
+    this.drawTranslucent(pass, mirrored);
+  }
+
   /** Draws the scene that everything else goes over. */
   drawBackdrop(pass: GPURenderPassEncoder, resources: Resources) {
     this.#backdrop.blit(pass, resources);
@@ -260,30 +281,33 @@ export class AircraftRenderer {
 
   /** Draws the solid parts of the aircraft and its contrails. */
   draw(pass: GPURenderPassEncoder, resources: Resources, visible: boolean) {
+    if (visible) this.#drawOpaque(pass, resources);
+    if (this.#additions) {
+      this.#additions.contrails.bind(pass, resources);
+      const { propellers, blades } = this.#model;
+      // Two wingtips and two engines along the path, then the blades of each propeller.
+      pass.draw(STRAND_VERTICES, 4 + blades * propellers.length);
+    }
+  }
+
+  #drawOpaque(pass: GPURenderPassEncoder, resources: Resources) {
     const { vertexBuffer, indexBuffer, opaqueCount } = this.#model;
     pass.setVertexBuffer(0, vertexBuffer);
     pass.setIndexBuffer(indexBuffer, 'uint32');
-    if (visible) {
-      this.#pipeline.bind(pass, resources);
-      pass.drawIndexed(opaqueCount);
-    }
-    if (this.#contrails) {
-      this.#contrails.bind(pass, resources);
-      // Two wingtips and two engines along the path, then the three blades of the propeller.
-      pass.draw(STRAND_VERTICES, this.#model === this.#models.get('jet') ? 4 : 7);
-    }
+    this.#pipeline.bind(pass, resources);
+    pass.drawIndexed(opaqueCount);
   }
 
   /** Comes after everything else in the pass, since glass writes depth. */
   drawTranslucent(pass: GPURenderPassEncoder, resources: Resources) {
+    if (!this.#additions) return;
+    const { glass, volumes } = this.#additions;
     const { vertexBuffer, indexBuffer } = this.#model;
     pass.setVertexBuffer(0, vertexBuffer);
     pass.setIndexBuffer(indexBuffer, 'uint32');
     for (const { kind, count, first } of this.#layers) {
       const volume = kind === Material.Flame || kind === Material.Vapour;
-      const pipeline = volume ? this.#volumes : this.#glass;
-      if (!pipeline) continue;
-      pipeline.bind(pass, resources);
+      (volume ? volumes : glass).bind(pass, resources);
       pass.drawIndexed(count, 1, first);
     }
   }
@@ -293,10 +317,7 @@ export class AircraftRenderer {
     if (loaded) return loaded;
     const mesh = BUILDERS[name]();
     const upload = (data: AircraftMesh['vertices'] | AircraftMesh['indices'], usage: number) => {
-      const buffer = this.#device.createBuffer({
-        size: data.byteLength,
-        usage: usage | GPUBufferUsage.COPY_DST,
-      });
+      const { buffer } = createMemory(this.#device, data.byteLength, usage);
       this.#device.queue.writeBuffer(buffer, 0, data);
       return buffer;
     };

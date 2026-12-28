@@ -1,5 +1,6 @@
+import { createMemory, createVolume } from '../gpu/memory.ts';
 import type { Resources } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import type { VolumeKernels } from './resources.ts';
 
 const AERIAL_SIZE = [128, 80, 64] as const;
@@ -15,35 +16,24 @@ export class Atmosphere {
 
   constructor(device: GPUDevice, kernels: VolumeKernels) {
     this.#kernels = kernels;
-    const lut = (label: string, size: number[]) =>
-      device
-        .createTexture({
-          label,
-          size,
-          dimension: '3d',
-          format: 'rgba16float',
-          usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-        })
-        .createView();
     this.views = {
-      transmittanceLut: lut('transmittance', [256, 64]),
-      multiScatterLut: lut('multi-scattering', [32, 32]),
-      skyViewLut: lut('sky view', [...SKY_SIZE]),
-      aerialLut: lut('aerial perspective', [...AERIAL_SIZE]),
-      ambient: { buffer: device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE }) },
+      transmittanceLut: createVolume(device, [256, 64]),
+      multiScatterLut: createVolume(device, [32, 32]),
+      skyViewLut: createVolume(device, SKY_SIZE),
+      aerialLut: createVolume(device, AERIAL_SIZE),
+      ambient: createMemory(device, 32, GPUBufferUsage.STORAGE),
     };
   }
 
   update(
-    encoder: GPUCommandEncoder,
+    recorder: Recorder,
     globals: Resources,
     clouds: Resources,
     { moonlit, ozone, reset }: { moonlit: boolean; ozone: number; reset: boolean },
-    profiler: Profiler,
   ) {
     const v = this.views as Record<string, GPUBindingResource>;
     const all = { ...globals, ...clouds, ...v };
-    const pass = encoder.beginComputePass(profiler.mark('atmosphere'));
+    const pass = recorder.compute('skyViewMain');
     const lut = (name: string) => ({ ...all, volumeOut: v[name] as GPUBindingResource });
     if (ozone !== this.#ozone) {
       this.#ozone = ozone;

@@ -1,12 +1,19 @@
 import type { Resources } from '../gpu/pass.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import * as vec3 from '../linear/vec3.ts';
+import { clamp, smoothstep } from '../math.ts';
 
 /** Length of the array in trail.wgsl. */
 export const TRAIL_POINTS = 128;
-const FLOATS = 12;
-/** A new point is left after this many metres, or sooner when the path bends. */
+const FLOATS = 20;
+/** A new point is left after this many metres, or sooner when the path bends or the aircraft is slow. */
 const SPACING = 90;
+const INTERVAL = 0.5;
+/** The same while the hull is in the water, as its spray shows how deep it was at every moment. */
+const WET_INTERVAL = 0.2;
+const CLOSEST = 2;
+/** Seconds within which most of the water has run off a hull. */
+const DRAINING = 1.8;
 const BEND = 0.06;
 /** Longest stretch between two points, one long frame at full speed included. */
 export const TRAIL_STRIDE = SPACING + 50;
@@ -23,8 +30,22 @@ type TrailPoint = {
   speed: number;
   afterburner: number;
   jet: boolean;
+  /** Where the right wingtip is: metres to the right and up. */
+  tip: readonly [number, number];
+  /** How deep the hull is in the water, and how fast the tanks are being emptied, both from 0 to 1. */
+  immersion: number;
+  pour: number;
+  /** Speed at which it met the water, fading, in m/s. */
+  impact: number;
+  /** Whether probes scoop up water, from 0 to 1. */
+  scoop: number;
 };
-type Mark = TrailPoint & { time: number; travelled: number };
+type Mark = TrailPoint & {
+  time: number;
+  travelled: number;
+  /** How much water still runs off the hull. */
+  drip: number;
+};
 
 /** Sizes of the arrays in cloud_wake.wgsl. The path has one more point, ahead of the aircraft. */
 export const WAKE = { points: TRAIL_POINTS + 1, runs: 16, run: TRAIL_POINTS / 16 } as const;
@@ -42,6 +63,10 @@ export const SPRAY = {
   puffs: Math.ceil(TRAIL_STRIDE / PUFF_SPACING),
 } as const;
 
+/** Whether the hull met or left the water between two moments, or the tanks opened or closed. */
+const changes = (a: TrailPoint, b: TrailPoint) =>
+  a.immersion > 0 !== b.immersion > 0 || a.pour > 0 !== b.pour > 0;
+
 /** Remembers the aircraft's recent path for everything it leaves behind. */
 export class Trail {
   readonly views: Resources;
@@ -53,6 +78,7 @@ export class Trail {
   /** Newest first. The first one follows the aircraft until it is far enough from the second. */
   #marks: Mark[] = [];
   #time = 0;
+  #start = 0;
   /** From the aircraft to where the clouds begin to part. */
   #ahead: Vec3 = [0, 0, 0];
 
@@ -70,9 +96,23 @@ export class Trail {
     return this.#marks[0]?.speed ?? 0;
   }
 
-  /** Forgets the path, for use after teleporting the aircraft. */
-  clear() {
+  /** How much spray reaches the windscreen, from 0 to 1: while a hull ploughs, and when it lands hard. */
+  get splashing() {
+    const { immersion = 0, speed = 0, impact = 0 } = this.#marks[0] ?? {};
+    if (immersion <= 0) return 0;
+    const ploughing = smoothstep(0.3, 0.8, immersion) * smoothstep(4, 11, speed);
+    return Math.min(0.5 * ploughing + 0.3 * impact, 1);
+  }
+
+  /** Seconds since something was last true of the aircraft. */
+  since(state: (mark: Mark) => boolean) {
+    return this.#time - (this.#marks.find(state)?.time ?? Number.NEGATIVE_INFINITY);
+  }
+
+  /** Forgets the path, for use after teleporting the aircraft, and counts the metres flown from `travelled`. */
+  clear(travelled = 0) {
     this.#marks = [];
+    this.#start = travelled;
   }
 
   /** Moves the aircraft on by `dt` seconds. */
@@ -87,9 +127,18 @@ export class Trail {
       ...point,
       position: [...point.position],
       time: this.#time,
-      travelled: (head?.travelled ?? 0) + distance,
+      travelled: (head?.travelled ?? this.#start) + distance,
+      drip: Math.max(point.immersion, (head?.drip ?? 0) * Math.exp(-dt / DRAINING)),
     };
-    if (head && last && !(length(head, last) > SPACING || bend(head, last, before) > BEND)) {
+    const spacing = clamp(
+      point.speed * (point.immersion > 0 ? WET_INTERVAL : INTERVAL),
+      CLOSEST,
+      SPACING,
+    );
+    // Such a moment is kept, and so is the one after it.
+    const lasting = head && last && (changes(mark, head) || changes(head, last));
+    const far = head && last && length(head, last) > (lasting ? CLOSEST : spacing);
+    if (head && last && !far && bend(head, last, before) <= BEND) {
       this.#marks[0] = mark;
     } else {
       this.#marks.unshift(mark);
@@ -109,12 +158,30 @@ export class Trail {
     this.#uploadWake(camera, wind);
     const [x, y, z] = camera;
     for (let i = 0; i < TRAIL_POINTS; i++) {
-      const { position, right, time, load, speed, afterburner, travelled, jet } =
-        this.#marks[i] ?? oldest;
+      const {
+        position,
+        right,
+        time,
+        load,
+        speed,
+        afterburner,
+        travelled,
+        jet,
+        tip,
+        immersion,
+        pour,
+        impact,
+        scoop,
+        drip,
+      } = this.#marks[i] ?? oldest;
       const [px, py, pz] = position;
       const age = this.#time - time;
       this.#data.set(
-        [px - x, py - y, pz - z, age, ...right, load, speed, afterburner, travelled, jet ? 1 : 0],
+        [
+          ...[px - x, py - y, pz - z, age, ...right, load],
+          ...[speed, afterburner, travelled, jet ? 1 : 0, ...tip, immersion, pour],
+          ...[impact, scoop, drip],
+        ],
         i * FLOATS,
       );
     }

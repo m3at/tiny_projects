@@ -58,9 +58,4 @@ export class Meteors {
       age: 0,
     };
   }
-
-  clear() {
-    this.#meteor = undefined;
-    this.#wait = 5;
-  }
 }

@@ -42,10 +42,10 @@ fn milkyWay(g: vec3f) -> vec3f {
   if (abs(height) > width * 2.6) { return vec3f(0.0); }
   // Everything is drawn out along the plane.
   let along = g * vec3f(1.0, 1.0, 2.2);
-  let broad = textureSampleLevel(shapeTile, linearRepeat, along * 0.42 + 0.31, 0.0);
-  let fine = textureSampleLevel(detailTile, linearRepeat, along * 0.8 + broad.a * 0.12, 0.0);
-  let finest = textureSampleLevel(detailTile, linearRepeat, along * 2.7 + fine.a * 0.06, 0.0);
-  let grain = textureSampleLevel(detailTile, linearRepeat, g * 8.3, 0.0);
+  let broad = shapeAt(along * 0.42 + 0.31, 0.0);
+  let fine = detailAt(along * 0.8 + broad.a * 0.12, 0.0);
+  let finest = detailAt(along * 2.7 + fine.a * 0.06, 0.0);
+  let grain = detailAt(g * 8.3, 0.0);
   let band = exp(-sq(height / width)) * (0.25 + 0.8 * core) * (0.45 + 1.1 * broad.g);
   let bulge = 1.5 * exp(-(sq(height / 0.12) + sq((1.0 - g.x) / 0.06)));
   // Dust gathers in the plane, and frays out of it where the band is widest.
@@ -66,22 +66,18 @@ fn moonDisc(dir: vec3f, off: f32) -> vec3f {
   let q = vec2f(dot(dir, right), dot(dir, up)) / MOON_RADIUS;
   let depth = sqrt(max(1.0 - dot(q, q), 0.0));
   let lit = smoothstep(-0.02, 0.3, dot(q.x * right + q.y * up - depth * frame.moon, frame.sun));
-  // Position, radius and darkness.
-  let seas = array(
-    vec4f(-0.28, 0.5, 0.3, 0.9), vec4f(0.24, 0.42, 0.19, 1.0), vec4f(0.42, 0.13, 0.23, 1.0),
-    vec4f(0.8, 0.27, 0.1, 1.0), vec4f(0.68, -0.08, 0.16, 0.8), vec4f(0.46, -0.24, 0.1, 0.8),
-    vec4f(-0.62, 0.1, 0.32, 0.9), vec4f(-0.3, -0.28, 0.22, 0.8), vec4f(-0.6, -0.38, 0.1, 0.9),
-    vec4f(0.0, 0.78, 0.09, 0.5), vec4f(0.05, 0.06, 0.1, 0.5));
-  let rough = textureSampleLevel(detailTile, linearRepeat, vec3f(q * 0.35, 0.4), 0.0);
+  // Position and radius of the largest.
+  let seas = array(vec3f(-0.28, 0.5, 0.3), vec3f(0.24, 0.42, 0.19), vec3f(0.42, 0.13, 0.23), vec3f(0.8, 0.27, 0.1),
+    vec3f(0.6, -0.12, 0.16), vec3f(-0.62, 0.1, 0.32), vec3f(-0.3, -0.28, 0.22));
+  let rough = detailAt(vec3f(q * 0.35, 0.4), 0.0);
   let bent = q + (rough.ba - 0.5) * 0.3;
   var dark = 0.0;
-  for (var i = 0; i < 11; i++) {
+  for (var i = 0; i < 7; i++) {
     let sea = seas[i];
-    dark = max(dark, sea.w * falloff(sea.z * 0.75, sea.z * 1.25, distance(bent, sea.xy)));
+    dark = max(dark, falloff(sea.z * 0.75, sea.z * 1.25, distance(bent, sea.xy)));
   }
-  let toTycho = q - vec2f(-0.13, -0.7);
-  let rays = exp(-3.5 * length(toTycho)) * (0.5 + 0.5 * cos(9.0 * atan2(toTycho.y, toTycho.x) + 1.0)) + exp(-sq(length(q - vec2f(-0.33, 0.16)) / 0.07));
-  let albedo = mix(0.95, 0.42, dark) + 0.25 * rays + 0.3 * (rough.r - 0.6);
+  let rays = 0.6 * exp(-3.5 * distance(q, vec2f(-0.13, -0.7))) + exp(-sq(distance(q, vec2f(-0.33, 0.16)) / 0.07));
+  let albedo = mix(0.95, 0.47, dark) + 0.25 * rays + 0.3 * (rough.r - 0.6);
   return vec3f(1.0, 0.97, 0.9) * albedo * lit * falloff(0.96, 1.04, off);
 }
 
@@ -96,7 +92,7 @@ fn mirroredBand(dir: vec3f) -> vec3f {
   return bandLevel() * exp(-across) * (0.15 + 0.7 * core) * mix(vec3f(0.6, 0.72, 1.0), vec3f(1.0, 0.8, 0.66), core) * smoothstep(0.0, 0.25, dir.y);
 }
 
-fn airAbove(dir: vec3f) -> vec3f { return transmittanceTo(ATMO_BOTTOM + frame.altitude * 1e-3, dir.y); }
+fn airAbove(dir: vec3f) -> vec3f { return transmittanceTo(radiusAt(frame.altitude), dir.y); }
 
 /// `steady` is the direction without jitter, which would only make points flicker.
 fn nightSky(dir: vec3f, steady: vec3f) -> vec3f {

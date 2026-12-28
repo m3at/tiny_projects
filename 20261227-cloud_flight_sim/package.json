@@ -19,6 +19,7 @@
     "@types/node": "^26.6.12",
     "@webgpu/types": "^0.1.74",
     "puppeteer-core": "^26.3.0",
+    "terser": "^5.51.4",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2",

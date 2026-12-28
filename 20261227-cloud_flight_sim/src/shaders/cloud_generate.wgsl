@@ -10,12 +10,12 @@ const WIND = vec2f(0.9436, 0.3312);
 fn weather(xz: vec2f) -> f32 {
   let n = 0.6 * valueNoise(xz / 23000.0, 101) + 0.4 * valueNoise(xz / 9000.0, 102);
   // Air rises in rolls along the wind, which line clouds up in streets.
-  let roll = dot(xz, vec2f(-WIND.y, WIND.x)) / 5200.0 + 1.2 * valueNoise(xz / 14000.0, 105);
+  let roll = dot(xz, turned(WIND)) / 5200.0 + 1.2 * valueNoise(xz / 14000.0, 105);
   // The great storm has drawn in all the moist air around it.
   let toStorm = length(xz - frame.cirrusCamera * 1000.0 - frame.tempest.xy);
   // Only some scud is left in its eye.
   let drained = mix(0.3, 1.2, smoothstep(3500.0, 6000.0, toStorm)) * falloff(55000.0, 110000.0, toStorm);
-  return clamp((n - 0.5) * 1.8 + 0.24 * cos(2.0 * PI * roll) + frame.coverage - drained, 0.0, 1.0);
+  return saturate((n - 0.5) * 1.8 + 0.24 * cos(2.0 * PI * roll) + frame.coverage - drained);
 }
 
 struct Envelope {
@@ -26,7 +26,7 @@ struct Envelope {
 /// Joins them by where their billows end, so that nothing sticks out of the distance to that.
 fn addLobe(e: ptr<function, Envelope>, core: f32, blend: f32, amplitude: f32) {
   let d = core - amplitude * ENVELOPE_REACH;
-  let w = clamp(0.5 + 0.5 * ((*e).distance - d) / blend, 0.0, 1.0);
+  let w = saturate(0.5 + 0.5 * ((*e).distance - d) / blend);
   (*e).amplitude = mix((*e).amplitude, amplitude, w);
   // A smooth minimum.
   (*e).distance = mix((*e).distance, d, w) - blend * w * (1.0 - w);
@@ -97,7 +97,7 @@ fn findCumulus(
     let tower = min(radius * tall, CLOUD_HEIGHT - base - radius);
     let reach = 2.9 * radius + LEAN * (tower + lift);
     if (length(q) - reach > MAX_GAP) { continue; }
-    let offset = vec2f(dot(q, WIND), dot(q, vec2f(-WIND.y, WIND.x)));
+    let offset = vec2f(dot(q, WIND), dot(q, turned(WIND)));
     (*found)[*count] = Cumulus(cell, offset, radius, tower, reach, vigour, lift, seed, turrets);
     *count += 1;
   }
@@ -126,7 +126,7 @@ fn addCumulus(e: ptr<function, Envelope>, cloud: Cumulus, height: f32) {
     let top = cloud.tower * mix(1.05, 0.2, sqrt(out)) * mix(0.65, 1.0, wobble.y);
     let r = radius * mix(0.6, 0.34, out) * mix(0.8, 1.15, wobble.z);
     // They taper and drift apart as they rise, so that the crown breaks up.
-    let rise = clamp(y / max(top, 1.0), 0.0, 1.0);
+    let rise = saturate(y / max(top, 1.0));
     let q = p - vec3f(foot.x * (1.0 + 0.45 * rise), rise * top, foot.y * (1.0 + 0.45 * rise));
     addLobe(e, (length(q) - r * mix(1.4, 0.55, rise)) * 0.85, r * 0.25, amplitude);
   }
@@ -157,7 +157,7 @@ fn generate(@builtin(global_invocation_id) id: vec3u) {
     for (var j = 0; j < count; j++) { addCumulus(&e, clouds[j], p.y - base); }
 
     // Mean density: how much of the voxel lies under the displaced surface.
-    let relief = cumulusRelief(textureSampleLevel(shapeTile, linearRepeat, p / SHAPE_PERIOD, 0.0), e.amplitude);
+    let relief = cumulusRelief(shapeAt(p / SHAPE_PERIOD, 0.0), e.amplitude);
     let d = max(e.distance + e.amplitude * (ENVELOPE_REACH - relief) - DETAIL_AMPLITUDE * 0.05, base - p.y);
     let blur = voxel * 0.7 + 24.0;
     let density = smoothstep(-blur * 0.5, blur, -d) * coreDensity(d, e.amplitude);

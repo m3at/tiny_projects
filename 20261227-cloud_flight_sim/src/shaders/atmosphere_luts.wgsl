@@ -1,4 +1,4 @@
-@group(0) @binding(16) var<storage, read_write> ambientOut: Ambient;
+var<storage, read_write> ambientOut: Ambient;
 
 @compute @workgroup_size(8, 8)
 fn transmittanceMain(@builtin(global_invocation_id) id: vec3u) {
@@ -31,7 +31,7 @@ fn multiScatterMain(@builtin(global_invocation_id) id: vec3u) {
   let directions = 64;
   for (var i = 0; i < directions; i++) {
     let y = 1.0 - (f32(i) + 0.5) * 2.0 / f32(directions);
-    let phi = f32(i) * 2.39996323;
+    let phi = f32(i) * 2.4;
     let dir = vec3f(sqrt(1.0 - y * y) * cos(phi), y, sqrt(1.0 - y * y) * sin(phi));
     let hit = atmosphereExit(r, y);
     let dt = hit.x / 20.0;
@@ -62,16 +62,21 @@ fn multiScatterMain(@builtin(global_invocation_id) id: vec3u) {
   textureStore(volumeOut, id, vec4f(second / (1.0 - transfer), 1.0));
 }
 
+fn multiScatter(r: f32, mu: f32) -> vec3f {
+  let uv = vec2f(mu * 0.5 + 0.5, (r - ATMO_BOTTOM) / (ATMO_TOP - ATMO_BOTTOM));
+  return textureSampleLevel(multiScatterLut, linearClamp, vec3f((uv * 31.0 + 0.5) / 32.0, 0.5), 0.0).rgb;
+}
+
 /// Sunlight that the air has scattered more than once. The table is too coarse for how steeply it falls
 /// in twilight, unless it is interpolated as an exponential.
 fn twilightGlow(r: f32, mu: f32) -> vec3f {
-  let plain = textureSampleLevel(multiScatterLut, linearClamp, multiScatterAt(r, mu), 0.0).rgb;
+  let plain = multiScatter(r, mu);
   let depth = -frame.sun.y;
   if (depth < 0.02) { return plain; }
   let step = 2.0 / 31.0;
   let cell = floor((mu + 1.0) / step);
-  let low = textureSampleLevel(multiScatterLut, linearClamp, multiScatterAt(r, cell * step - 1.0), 0.0).rgb;
-  let high = textureSampleLevel(multiScatterLut, linearClamp, multiScatterAt(r, (cell + 1.0) * step - 1.0), 0.0).rgb;
+  let low = multiScatter(r, cell * step - 1.0);
+  let high = multiScatter(r, (cell + 1.0) * step - 1.0);
   let steep = exp(mix(log(low + 1e-9), log(high + 1e-9), (mu + 1.0) / step - cell));
   return mix(plain, steep, smoothstep(0.02, 0.05, depth));
 }
@@ -79,7 +84,7 @@ fn twilightGlow(r: f32, mu: f32) -> vec3f {
 @compute @workgroup_size(8, 8)
 fn skyViewMain(@builtin(global_invocation_id) id: vec3u) {
   let uv = vec2f(id.xy) / (SKY_VIEW_SIZE - 1.0);
-  let r = ATMO_BOTTOM + max(frame.altitude, 1.0) * 1e-3;
+  let r = radiusAt(frame.altitude);
   let v = uv.y * 2.0 - 1.0;
   let elevation = clamp(horizonAngle(r) + sign(v) * v * v * (PI * 0.5 + 0.05), -PI * 0.5, PI * 0.5);
   let azimuth = uv.x * uv.x * PI;
@@ -107,7 +112,7 @@ fn skyViewMain(@builtin(global_invocation_id) id: vec3u) {
     let direct = transmittanceTo(pr, cosSun);
     var bounced = vec3f(0.0);
     if (lunar) {
-      bounced = textureSampleLevel(multiScatterLut, linearClamp, multiScatterAt(pr, cosSun), 0.0).rgb;
+      bounced = multiScatter(pr, cosSun);
     } else {
       bounced = twilightGlow(pr, cosSun);
     }
@@ -130,7 +135,7 @@ fn aerialMain(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(volumeOut);
   let uv = (vec2f(id.xy) + 0.5) / vec2f(size.xy);
   let dir = viewRay(uv);
-  let r = ATMO_BOTTOM + max(frame.altitude, 1.0) * 1e-3;
+  let r = radiusAt(frame.altitude);
   let cosView = dot(dir, frame.light);
   // By moonlight there may still be a glow from below the horizon.
   let moonlit = frame.night > 0.0;
@@ -156,7 +161,7 @@ fn aerialMain(@builtin(global_invocation_id) id: vec3u) {
     let glow = twilightGlow(pr, dot(p, frame.sun) / pr);
     var bounced = glow;
     if (moonlit) {
-      bounced = textureSampleLevel(multiScatterLut, linearClamp, multiScatterAt(pr, cosLight), 0.0).rgb;
+      bounced = multiScatter(pr, cosLight);
     }
     bounced *= 1.0 - 0.9 * tempestGloom(shadowAt);
     var source = illuminance * atmosphereSource(m, cosView, direct, bounced);
@@ -175,7 +180,7 @@ fn ambientMain(@builtin(global_invocation_id) id: vec3u) {
   let count = 128;
   for (var i = 0; i < count; i++) {
     let y = (f32(i) + 0.5) / f32(count);
-    let phi = f32(i) * 2.39996323;
+    let phi = f32(i) * 2.4;
     let dir = vec3f(sqrt(1.0 - y * y) * cos(phi), y, sqrt(1.0 - y * y) * sin(phi));
     up += skyRadiance(dir);
   }

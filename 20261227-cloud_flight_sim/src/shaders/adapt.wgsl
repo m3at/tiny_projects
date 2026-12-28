@@ -1,7 +1,7 @@
 // Eye adaptation: nudges the exposure towards the brightness of what fills the view.
 
-@group(0) @binding(64) var bloomSource: texture_2d<f32>;
-@group(0) @binding(68) var<storage, read_write> adaptation: f32;
+var bloomSource: texture_2d<f32>;
+var<storage, read_write> adaptation: f32;
 
 @compute @workgroup_size(1)
 fn adapt() {

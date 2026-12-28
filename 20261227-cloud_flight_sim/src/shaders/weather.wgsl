@@ -1,10 +1,7 @@
 // Rain and waterspouts in front of the clouds and behind them, for `accumulate` to lay over the rest. They are
 // soft enough for the resolution of the clouds.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
-@group(0) @binding(61) var resolvedClouds: texture_2d<f32>;
-@group(0) @binding(62) var resolvedDistance: texture_2d<f32>;
+var<storage, read> ambient: Ambient;
 
 struct WeatherOutput {
   @location(0) front: vec4f,
@@ -13,7 +10,7 @@ struct WeatherOutput {
 
 @fragment
 fn drawWeather(in: FullscreenVarying) -> WeatherOutput {
-  let texel = vec2u(in.uv * frame.size);
+  let texel = texelAt(in.uv);
   let dir = viewRay(in.uv);
   let surfaceAt = textureLoad(surfaceDistance, texel, 0).r;
   let cloudAt = textureLoad(resolvedDistance, texel, 0).r;

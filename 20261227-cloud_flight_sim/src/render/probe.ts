@@ -1,9 +1,11 @@
-import { ComputeKernel, pipelinesReady, type Resources } from '../gpu/pass.ts';
+import { ComputeKernel, compiled, type Resources } from '../gpu/pass.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import { probeShader } from '../shaders/index.ts';
+import type { Sea } from '../sim/flight.ts';
 
 /** Size of the result. */
-const BYTES = 16;
+const BYTES = 32;
 
 /** Samples the world around one point on the GPU and reads the result back a few frames later. */
 export class Probe {
@@ -15,6 +17,8 @@ export class Probe {
   rise = -100;
   /** The same for the easiest way out, turns included, at the last moment for a hard pull-up. */
   detour = -100;
+  /** The sea around the aircraft. */
+  sea: Sea = { x: 0, z: 0, height: 0, slope: [0, 0] };
   readonly #device: GPUDevice;
   readonly #at: GPUBuffer;
   readonly #out: GPUBuffer;
@@ -35,20 +39,21 @@ export class Probe {
   /** For all but the first image. */
   async compile() {
     const kernel = new ComputeKernel(this.#device, probeShader, 'probeMain');
-    await pipelinesReady(this.#device);
-    this.#kernel = kernel;
+    this.#kernel = await compiled(this.#device, kernel);
   }
 
   /**
    * Samples at a camera-relative point, and ahead of it along `velocity`, for an aircraft that can
-   * accelerate sideways by `agility` m/s². Call the returned function after submitting.
+   * accelerate sideways by `agility` m/s². `camera` is its position in the world. Call the returned function after
+   * submitting.
    */
   update(
-    encoder: GPUCommandEncoder,
+    { encoder }: Recorder,
     resources: Resources,
     at: Vec3,
     velocity: Vec3,
     agility: number,
+    camera: Vec3,
   ): () => void {
     if (this.#busy || !this.#kernel) return () => {};
     this.#busy = true;
@@ -57,14 +62,16 @@ export class Probe {
     this.#kernel.dispatch(pass, { ...resources, ...this.#bindings }, 1);
     pass.end();
     encoder.copyBufferToBuffer(this.#out, 0, this.#readback, 0, BYTES);
+    const [x, z] = [camera[0] + at[0], camera[2] + at[2]];
     return () => {
       void this.#readback.mapAsync(GPUMapMode.READ).then(() => {
         const result = new Float32Array(this.#readback.getMappedRange());
-        const [ground = 0, cloud = 0, rise = 0, detour = 0] = result;
+        const [ground = 0, cloud = 0, rise = 0, detour = 0, height = 0, sx = 0, sz = 0] = result;
         this.ground = ground;
         this.cloud = cloud;
         this.rise = rise;
         this.detour = detour;
+        this.sea = { x, z, height, slope: [sx, sz] };
         this.#readback.unmap();
         this.#busy = false;
       });

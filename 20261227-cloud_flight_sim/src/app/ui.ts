@@ -135,7 +135,7 @@ export class Interface {
 
   update(readings: { speed: number; altitude: number }, stats: string) {
     this.#write('speed', Math.round(readings.speed * 3.6).toLocaleString('en'), 'km/h');
-    this.#write('altitude', Math.round(readings.altitude).toLocaleString('en'), 'm');
+    this.#write('altitude', Math.round(Math.max(readings.altitude, 0)).toLocaleString('en'), 'm');
     if (!this.panelOpen) return;
     this.#write('time', formatHour(this.#settings.hour));
     this.#write('stats', stats);
@@ -164,6 +164,11 @@ export class Interface {
   /** Shows a passing message in place of the status, unless everything is hidden. */
   say(text: string, duration = 2000) {
     this.#show(this.#bare ? '' : text, duration);
+  }
+
+  /** Whether there is a passing message. */
+  get saying() {
+    return this.#passing !== '';
   }
 
   #show(text: string, duration: number) {

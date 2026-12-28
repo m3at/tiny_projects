@@ -8,6 +8,7 @@ import { bodyAxes, createAircraft } from '../sim/flight.ts';
 import { drawCockpit } from './cockpit.ts';
 import { MAX_STROKES, type Pen, STROKE_FLOATS } from './pen.ts';
 import { read } from './readings.ts';
+import { DIALS as SEAPLANE_DIALS } from './seaplane.ts';
 import { DIALS } from './trainer.ts';
 
 const situation = {
@@ -48,7 +49,13 @@ test('the horizon of the display lies on that of the world, whatever the size of
 });
 
 test('every attitude fits on the sheet and stays on the glass', () => {
-  for (const model of ['propeller', 'jet'] as const) {
+  for (const [model, width, height] of [
+    ['propeller', 0.8, 0.385],
+    ['seaplane', 0.8, 0.385],
+    // The first officer's instruments, and a compass above the panel.
+    ['scooper', 1.5, 1.05],
+    ['jet', 0.8, 0.62],
+  ] as const) {
     for (let pitch = -1.57; pitch < 1.6; pitch += 0.157) {
       for (const bank of [-3, -1.5, 0, 0.6, 3.1]) {
         const { craft, view } = fly(pitch, bank, 80);
@@ -61,8 +68,8 @@ test('every attitude fits on the sheet and stays on the glass', () => {
           x = Math.max(x, Math.abs(strokes[i] ?? 9), Math.abs(strokes[i + 2] ?? 9));
           y = Math.max(y, Math.abs(strokes[i + 1] ?? 9), Math.abs(strokes[i + 3] ?? 9));
         }
-        expect(x).toBeLessThan(0.8);
-        expect(y).toBeLessThan(model === 'jet' ? 0.62 : 0.385);
+        expect(x).toBeLessThan(width);
+        expect(y).toBeLessThan(height);
       }
     }
   }
@@ -111,8 +118,51 @@ test('the bank pointers point to the ground in the fighter and to the sky in the
   const ground = [0.465 * sin, -0.465 * cos] as const;
   expect(touches('jet', 0.6, ground)).toBe(true);
   expect(touches('jet', 0, ground)).toBe(false);
-  const { at, radius } = DIALS.horizon;
-  const sky = [at[0] - 0.87 * radius * sin, at[1] + 0.87 * radius * cos] as const;
-  expect(touches('propeller', 0.6, sky)).toBe(true);
-  expect(touches('propeller', 0, sky)).toBe(false);
+  for (const [model, { at, radius }] of [
+    ['propeller', DIALS.horizon],
+    ['seaplane', SEAPLANE_DIALS.horizon],
+  ] as const) {
+    const sky = [at[0] - 0.87 * radius * sin, at[1] + 0.87 * radius * cos] as const;
+    expect(touches(model, 0.6, sky)).toBe(true);
+    expect(touches(model, 0, sky)).toBe(false);
+  }
+});
+
+test('the wing on the gauge of the seaplane tilts up with the angle of attack', () => {
+  const nose = (alpha: number) => {
+    const { craft, view } = fly(alpha, 0);
+    const { right } = bodyAxes(craft.attitude);
+    craft.velocity = vec3.scale(vec3.cross([0, 1, 0], right), 60);
+    const pen = drawCockpit('seaplane', craft, view, situation)?.pen;
+    if (!pen) throw new Error('nothing drawn');
+    const [x, y] = SEAPLANE_DIALS.alpha.at;
+    // Its leading edge is the highest end of a stroke that is close to the middle of the gauge.
+    const near = ends(pen).filter(([, , bx = 9, by = 9]) => Math.hypot(bx - x, by - y) < 0.054);
+    return Math.max(...near.map(([, , , by = 0]) => by));
+  };
+  expect(nose(0.2)).toBeGreaterThan(nose(0.1));
+  expect(nose(0.1)).toBeGreaterThan(nose(-0.05));
+});
+
+test('the plates of the water bomber light up while it scoops, drops, or is full', () => {
+  const { craft, view } = fly(0, 0);
+  /** From left to right: whether water comes in, goes out, and whether no more fits. */
+  const lit = (state: Partial<typeof craft>) => {
+    const image = drawCockpit('scooper', Object.assign(craft, state), view, situation);
+    if (!image) throw new Error('nothing drawn');
+    const { count, strokes } = image.pen;
+    const bright: number[] = [];
+    for (let i = 0; i < count * STROKE_FLOATS; i += STROKE_FLOATS) {
+      if ((strokes[i + 6] ?? 0) > 1) bright.push(strokes[i] ?? 0);
+    }
+    return bright;
+  };
+  expect(lit({ tank: 0.5, flow: 0 })).toEqual([]);
+  const [[scoop = 0], [drop = 0], [full = 0]] = [
+    lit({ flow: 0.1 }),
+    lit({ flow: -0.5 }),
+    lit({ flow: 0, tank: 1 }),
+  ] as [number[], number[], number[]];
+  expect(scoop).toBeLessThan(drop);
+  expect(drop).toBeLessThan(full);
 });

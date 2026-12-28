@@ -1,3 +1,5 @@
+import { createMemory } from './memory.ts';
+
 /** Values for the fields of a uniform. What is left out keeps its previous value. */
 type Numbers = Exclude<ArrayLike<number>, string>;
 type Values = {
@@ -78,13 +80,33 @@ function layoutOf(type: string, code: string): Layout {
   };
 }
 
-/** Memory for a uniform variable of a WGSL module, whose fields are set by name. */
-export function uniformData(module: string, variable: string) {
-  const code = module.replace(/\/\/.*$/gm, '');
-  const type = code.match(new RegExp(`var<uniform>\\s*${variable}\\s*:\\s*(\\w+)`))?.[1];
-  if (!type) throw new Error(`no uniform "${variable}" in the module`);
-  const { size, write } = layoutOf(type, code);
+/** Values for a uniform of the type `struct` in a WGSL module, whose fields are set by name. */
+export function uniformData(module: string, struct: string) {
+  const { size, write } = layoutOf(struct, module.replace(/\/\/.*$/gm, ''));
   const buffer = new ArrayBuffer(size);
   const view = new DataView(buffer);
   return { buffer, set: (values: Values) => write(view, 0, values) };
+}
+
+/** The same with memory on the GPU, where all fields end up together with those that changed. */
+export class Uniform {
+  readonly binding: GPUBufferBinding;
+  readonly #device: GPUDevice;
+  readonly #data;
+
+  constructor(device: GPUDevice, module: string, struct: string) {
+    this.#device = device;
+    this.#data = uniformData(module, struct);
+    this.binding = this.another();
+  }
+
+  /** More memory of this kind, which `set` can write to instead. */
+  another(): GPUBufferBinding {
+    return createMemory(this.#device, this.#data.buffer.byteLength, GPUBufferUsage.UNIFORM);
+  }
+
+  set(values: Values, { buffer } = this.binding) {
+    this.#data.set(values);
+    this.#device.queue.writeBuffer(buffer, 0, this.#data.buffer);
+  }
 }

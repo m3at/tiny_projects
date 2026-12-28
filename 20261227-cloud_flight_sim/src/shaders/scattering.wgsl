@@ -88,7 +88,7 @@ fn multipleScattering(
   c: vec3f, level: u32, dir: vec3f, cloud: CloudSample, tauSun: vec2f, light: vec3f,
 ) -> Scattering {
   let y = network(scatteringFeatures(c, level, dir, cloud, tauSun, light));
-  return Scattering(y.x, clamp(y.y, 0.0, 1.0));
+  return Scattering(y.x, saturate(y.y));
 }
 
 /// Optical depth towards the sun: a few detailed taps nearby, then the light volume. Returns the

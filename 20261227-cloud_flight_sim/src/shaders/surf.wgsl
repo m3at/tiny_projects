@@ -22,6 +22,20 @@ fn lace(world: vec2f, amount: f32, footprint: f32) -> f32 {
     mix(0.35, 1.0, smoothstep(edge, edge + 0.45, crease));
 }
 
+/// The same up close, where strands and bubbles show, for a position in metres that may be drawn out along the
+/// way that the water was thrown. What is `churned`, from 0 to 1, is a finer net with thinner edges.
+fn froth(at: vec2f, world: vec2f, amount: f32, footprint: f32, churned: f32) -> f32 {
+  if (amount <= 0.01) { return 0.0; }
+  let wide = textureSampleLevel(detailTile, linearRepeat, vec3f(at / 17.0, 0.1 + frame.time * 0.006), log2(max(footprint * 7.5, 1.0)));
+  let web = textureSampleLevel(detailTile, linearRepeat, vec3f(at.yx / 5.3, 0.6 - frame.time * 0.02), log2(max(footprint * 24.0, 1.0)));
+  let bubbles = textureSampleLevel(detailTile, linearRepeat, vec3f(world / (1.0 + churned), 0.3), log2(max(footprint * 128.0 / (1.0 + churned), 1.0)));
+  let strands = dot(vec4f(wide.g, web.g, 1.0 - bubbles.r, wide.b - 0.5), mix(vec4f(0.42, 0.4, 0.3, 0.25), vec4f(0.25, 0.5, 0.55, 0.25), churned)) - 0.055 * churned;
+  let edge = mix(1.02 - 0.75 * amount, 0.94 - 0.55 * amount, churned);
+  let soft = 0.05 + 0.2 * smoothstep(0.05, 0.6, footprint);
+  return smoothstep(edge - soft, edge + soft + 0.12 + 0.08 * churned, strands) * min(amount * 4.0, 1.0) *
+    mix(0.45 - 0.15 * churned, 1.0, smoothstep(edge, edge + 0.6 + 0.1 * churned, strands));
+}
+
 struct Breaker {
   // Share of the water that the foam covers.
   foam: f32,

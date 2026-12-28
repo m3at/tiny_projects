@@ -1,17 +1,14 @@
 // Compositing, temporal anti-aliasing, bloom and the display transform.
 
-@group(0) @binding(60) var surfaceColor: texture_2d<f32>;
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(61) var resolvedClouds: texture_2d<f32>;
-@group(0) @binding(62) var resolvedDistance: texture_2d<f32>;
-@group(0) @binding(63) var sceneHistory: texture_2d<f32>;
-@group(0) @binding(64) var bloomSource: texture_2d<f32>;
-@group(0) @binding(65) var scene: texture_2d<f32>;
-@group(0) @binding(66) var bloom: texture_2d<f32>;
-@group(0) @binding(67) var weatherFront: texture_2d<f32>;
-@group(0) @binding(70) var weatherBehind: texture_2d<f32>;
-@group(0) @binding(69) var<storage, read> exposureScale: f32;
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
+var surfaceColor: texture_2d<f32>;
+var sceneHistory: texture_2d<f32>;
+var bloomSource: texture_2d<f32>;
+var scene: texture_2d<f32>;
+var bloom: texture_2d<f32>;
+var weatherFront: texture_2d<f32>;
+var weatherBehind: texture_2d<f32>;
+var<storage, read> exposureScale: f32;
+var<storage, read> ambient: Ambient;
 
 fn compress(c: vec3f) -> vec3f { return c / (1.0 + luminance(c)); }
 fn expand(c: vec3f) -> vec3f { return c / max(1.0 - luminance(c), 1e-3); }
@@ -124,15 +121,15 @@ fn bloomUp(in: FullscreenVarying) -> @location(0) vec4f {
 /// AgX display transform (Troy Sobotka), using Benjamin Wrensch's polynomial fit.
 fn agx(color: vec3f) -> vec3f {
   let inset = mat3x3f(
-    0.842479062253094, 0.0423282422610123, 0.0423756549057051,
-    0.0784335999999992, 0.878468636469772, 0.0784336,
-    0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    0.8425, 0.0423, 0.0424,
+    0.0784, 0.8785, 0.0784,
+    0.0792, 0.0792, 0.8791);
   let outset = mat3x3f(
-    1.19687900512017, -0.0528968517574562, -0.0529716355144438,
-    -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
-    -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    1.1969, -0.0529, -0.0530,
+    -0.0980, 1.1519, -0.0980,
+    -0.0990, -0.0990, 1.1511);
   var x = inset * max(color, vec3f(1e-6));
-  x = clamp((log2(x) + 12.47393) / 16.5, vec3f(0.0), vec3f(1.0));
+  x = saturate((log2(x) + 12.474) / 16.5);
   let x2 = x * x;
   let x4 = x2 * x2;
   x = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
@@ -179,6 +176,6 @@ fn present(in: FullscreenVarying) -> @location(0) vec4f {
   }
   color = develop(color, in.uv);
   let grain = dither(in.position.xy, frame.index) - 0.5;
-  color = clamp(color + grain / 255.0, vec3f(0.0), vec3f(1.0));
+  color = saturate(color + grain / 255.0);
   return vec4f(color, 1.0);
 }

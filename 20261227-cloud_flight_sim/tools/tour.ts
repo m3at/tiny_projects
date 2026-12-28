@@ -2,7 +2,7 @@
  * Flies through the places that are hardest to draw, one after the other, in the running dev server, and
  * tells how evenly the frames came. Nothing else should use the GPU meanwhile.
  *
- *   node tools/tour.ts [--chrome] [--fullscreen] [--inside] [--aircraft propeller,jet] [--legs canyon,hall] [--seconds 6] [--url ...] [--out dir]
+ *   node tools/tour.ts [--chrome] [--fullscreen] [--inside] [--aircraft propeller,scooper] [--legs canyon,hall] [--seconds 6] [--url ...] [--out dir]
  */
 import { mkdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -14,10 +14,12 @@ type Leg = {
   heading: number;
   settings: Partial<Settings>;
   /** A key to hold for the second half. */
-  key?: 'KeyA' | 'KeyD' | 'KeyS';
+  key?: 'KeyA' | 'KeyD' | 'KeyS' | 'KeyW';
 };
 
 const LEGS: Record<string, Leg> = {
+  // Down onto the water, for those that can land on it, and otherwise just above.
+  sea: { at: [0, 14, 0], heading: 0.6, settings: { hour: 10, weather: 'fair' }, key: 'KeyW' },
   dawn: {
     at: [0, 1500, 0],
     heading: -0.9,
@@ -62,7 +64,7 @@ const { values } = parseArgs({
     fullscreen: { type: 'boolean', default: false },
     /** The view from the cockpit. */
     inside: { type: 'boolean', default: false },
-    aircraft: { type: 'string', default: 'propeller,jet' },
+    aircraft: { type: 'string', default: 'propeller,seaplane,scooper,jet' },
     legs: { type: 'string', default: Object.keys(LEGS).join() },
     seconds: { type: 'string', default: '6' },
     url: { type: 'string', default: 'http://localhost:5180/' },

@@ -2,22 +2,24 @@ const CAPACITY = 64;
 /** Caps one-off work in the averages. */
 const OUTLIER_MS = 12;
 
-/** Per-pass GPU timings via timestamp queries, smoothed over time. No-op when unsupported. */
-export class Profiler {
+/** Records passes, and measures their time on the GPU, smoothed over many frames, where that is supported. */
+export class Recorder {
   readonly timings = new Map<string, number>();
   /** Leaves out frames that are not like others, such as the first after a camera cut. */
   paused = false;
+  encoder: GPUCommandEncoder;
   readonly #device: GPUDevice;
   readonly #queries?: GPUQuerySet;
-  readonly #resolve?: GPUBuffer;
+  readonly #resolved?: GPUBuffer;
   readonly #pool: GPUBuffer[] = [];
   #labels: string[] = [];
 
   constructor(device: GPUDevice) {
     this.#device = device;
+    this.encoder = device.createCommandEncoder();
     if (!device.features.has('timestamp-query')) return;
     this.#queries = device.createQuerySet({ type: 'timestamp', count: CAPACITY * 2 });
-    this.#resolve = device.createBuffer({
+    this.#resolved = device.createBuffer({
       size: CAPACITY * 16,
       usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
     });
@@ -28,8 +30,18 @@ export class Profiler {
     return [...this.timings.values()].reduce((a, b) => a + b, 0);
   }
 
+  /** Begins a pass that is measured under the name of an entry point, which may stand for others. */
+  compute(entryPoint: string) {
+    return this.encoder.beginComputePass(this.#mark(entryPoint));
+  }
+
+  /** The same for drawing. */
+  render(entryPoint: string, descriptor: GPURenderPassDescriptor) {
+    return this.encoder.beginRenderPass({ ...descriptor, ...this.#mark(entryPoint) });
+  }
+
   /** Timestamp writes to spread into a pass descriptor. */
-  mark(label: string): { timestampWrites?: GPUComputePassTimestampWrites } {
+  #mark(label: string): { timestampWrites?: GPUComputePassTimestampWrites } {
     if (!this.#queries || this.paused || this.#labels.length >= CAPACITY) return {};
     const i = this.#labels.push(label) - 1;
     return {
@@ -41,19 +53,28 @@ export class Profiler {
     };
   }
 
+  /** Submits the passes so far. */
+  submit() {
+    const read = this.#resolve();
+    this.#device.queue.submit([this.encoder.finish()]);
+    this.encoder = this.#device.createCommandEncoder();
+    read();
+  }
+
   /** Records the query readback; call the returned function after submitting. */
-  resolve(encoder: GPUCommandEncoder): () => void {
+  #resolve(): () => void {
+    const { encoder } = this;
     const labels = this.#labels;
     this.#labels = [];
-    if (!this.#queries || !this.#resolve || labels.length === 0) return () => {};
+    if (!this.#queries || !this.#resolved || labels.length === 0) return () => {};
     const readback =
       this.#pool.pop() ??
       this.#device.createBuffer({
         size: CAPACITY * 16,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
-    encoder.resolveQuerySet(this.#queries, 0, labels.length * 2, this.#resolve, 0);
-    encoder.copyBufferToBuffer(this.#resolve, 0, readback, 0, labels.length * 16);
+    encoder.resolveQuerySet(this.#queries, 0, labels.length * 2, this.#resolved, 0);
+    encoder.copyBufferToBuffer(this.#resolved, 0, readback, 0, labels.length * 16);
     return () => {
       void readback.mapAsync(GPUMapMode.READ).then(() => {
         const t = new BigInt64Array(readback.getMappedRange());

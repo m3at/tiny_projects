@@ -3,7 +3,7 @@ import type { Vec3 } from '../linear/vec3.ts';
 import { clamp } from '../math.ts';
 import { hash22 } from './hash.ts';
 import { archesOf, type Island } from './islands.ts';
-import type { Voyage } from './motion.ts';
+import { towards, type Voyage } from './motion.ts';
 import type { Heights } from './survey.ts';
 import type { Flock, Shoal } from './wildlife.ts';
 import type { Model } from './world-mesh.ts';
@@ -102,13 +102,11 @@ export function randomness(i: number, j: number, seed: number) {
 }
 
 /** Where the open sea begins, in DIRECTIONS equal steps of the compass, and points in shallow water. */
-async function coastline({ x, z, radius }: Island, heights: Heights) {
-  const reach = (step: number) => radius * (0.25 + (2 * step) / STEPS);
-  const points = Array.from({ length: DIRECTIONS * STEPS }, (_, i): [number, number] => {
-    const angle = (Math.floor(i / STEPS) / DIRECTIONS) * 2 * Math.PI;
-    const r = reach(i % STEPS);
-    return [x + Math.sin(angle) * r, z - Math.cos(angle) * r];
-  });
+async function coastline(island: Island, heights: Heights) {
+  const reach = (step: number) => island.radius * (0.25 + (2 * step) / STEPS);
+  const points = Array.from({ length: DIRECTIONS * STEPS }, (_, i) =>
+    towards(island, (Math.floor(i / STEPS) / DIRECTIONS) * 2 * Math.PI, reach(i % STEPS)),
+  );
   const found = await heights(points);
   const shallows = points.filter((_, i) => (found[i] ?? 0) < -2.5 && (found[i] ?? 0) > -7);
   const shore = Array.from({ length: DIRECTIONS }, (_, d) => {
@@ -130,7 +128,7 @@ const OFFSHORE = 380;
 
 /** Lays out what people have built on an island, the same every time. */
 export async function settle(island: Island, heights: Heights): Promise<Settlement> {
-  const { cell, x, z, kind, harbour } = island;
+  const { cell, kind, harbour } = island;
   const random = randomness(...cell, 60);
   const result: Settlement = {
     props: [],
@@ -158,8 +156,7 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
       return r - (beside(-4) + beside(4)) / 2;
     });
     const angle = (sharpness.indexOf(Math.max(...sharpness)) / DIRECTIONS) * 2 * Math.PI;
-    const r = shore(angle) - 55;
-    const at: [number, number] = [x + Math.sin(angle) * r, z - Math.cos(angle) * r];
+    const at = towards(island, angle, shore(angle) - 55);
     result.lights.push(at);
     result.props.push({
       model: 'lighthouse',
@@ -188,7 +185,7 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
       tint: random.pick(HULLS),
       accent: PLAIN,
       random: random.next(),
-      centre: [x + Math.sin(bearing) * out, z - Math.cos(bearing) * out],
+      centre: towards(island, bearing, out),
       size,
       bearing,
       speed: (random.next() < 0.5 ? -1 : 1) * random.between(3, trawler ? 4 : 5.5),
@@ -201,10 +198,6 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
     0,
   );
   const cliff = Math.max(edge[colony]?.height ?? 0, 0);
-  const beside = (d: number, off: number): [number, number] => {
-    const [angle, r] = [(d / DIRECTIONS) * 2 * Math.PI, (coast[d % DIRECTIONS] ?? 0) + off];
-    return [x + Math.sin(angle) * r, z - Math.cos(angle) * r];
-  };
   const flock = (
     d: number,
     off: number,
@@ -213,7 +206,8 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
     spread: number,
     high = false,
   ) => {
-    const [fx, fz] = beside(d % DIRECTIONS, off);
+    const out = (coast[d % DIRECTIONS] ?? 0) + off;
+    const [fx, fz] = towards(island, (d / DIRECTIONS) * 2 * Math.PI, out);
     const id = `${cell} at ${result.flocks.length}`;
     const kindOf = high ? 'frigates' : 'gulls';
     result.flocks.push({ id, kind: kindOf, centre: [fx, y, fz], count, spread });
@@ -224,11 +218,7 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
   // And in front of both mouths of an arch, in the wind that blows through it.
   for (const [i, arch] of archesOf(island).entries()) {
     for (const side of [-1, 1]) {
-      const out = side * (i === 0 ? 115 : 195);
-      const [fx, fz] = [
-        arch.x + Math.sin(arch.heading) * out,
-        arch.z - Math.cos(arch.heading) * out,
-      ];
+      const [fx, fz] = towards(arch, arch.heading, side * (i === 0 ? 115 : 195));
       const id = `${cell} arch ${i} ${side}`;
       result.flocks.push({ id, kind: 'gulls', centre: [fx, 48, fz], count: 30, spread: 32 });
     }
@@ -246,7 +236,7 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
       tint: [0.028, 0.032, 0.038],
       accent: [0.2, 0.21, 0.22],
       random: random.next(),
-      centre: [x + Math.sin(bearing) * out, z - Math.cos(bearing) * out],
+      centre: towards(island, bearing, out),
       size: [400, 700],
       bearing,
       speed: 2.4,
@@ -284,9 +274,9 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
   // the lava flows of volcano.wgsl leave the widest gap.
   const hamlet = kind === 'volcano';
   for (const aside of [0, 0.35, -0.35, 0.7, -0.7]) {
-    const towards = harbour + aside + (hamlet ? 2.6 : 0);
+    const bearing = harbour + aside + (hamlet ? 2.6 : 0);
     const half = hamlet ? 130 : 300;
-    if (await village(towards, half, shore(towards), island, heights, random, result)) break;
+    if (await village(bearing, half, shore(bearing), island, heights, random, result)) break;
   }
   return result;
 }
@@ -296,7 +286,7 @@ export async function settle(island: Island, heights: Heights): Promise<Settleme
  * compass direction.
  */
 async function village(
-  towards: number,
+  bearing: number,
   half: number,
   start: number,
   { x, z }: Island,
@@ -305,7 +295,7 @@ async function village(
   result: Settlement,
 ) {
   // The grid has `u` metres along the shore and `v` metres inland of it.
-  const [sin, cos] = [Math.sin(towards), Math.cos(towards)];
+  const [sin, cos] = [Math.sin(bearing), Math.cos(bearing)];
   const world = (u: number, v: number): [number, number] => {
     const r = start - v;
     return [x + sin * r + cos * u, z - cos * r + sin * u];
@@ -358,7 +348,7 @@ async function village(
     { room = 0, ...options }: Partial<Prop> & { room?: number } = {},
   ) => {
     if (room > 0) occupied.push([u, v, room]);
-    const turn = fromAttitude(towards + Math.PI - facing);
+    const turn = fromAttitude(bearing + Math.PI - facing);
     result.props.push({ ...make(model, u, v, options), turn });
   };
 

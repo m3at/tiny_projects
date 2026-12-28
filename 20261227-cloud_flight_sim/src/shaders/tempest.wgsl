@@ -6,8 +6,8 @@
 //   tempestLight: optical depth r = to the sun, g = to the zenith, b = to the ground, a = towards open
 //                 air at the same height, inwards near the eye; does not turn
 
-@group(0) @binding(80) var tempestField: texture_3d<f32>;
-@group(0) @binding(81) var tempestLight: texture_3d<f32>;
+var tempestField: texture_3d<f32>;
+var tempestLight: texture_3d<f32>;
 
 const TEMPEST_FIELD_SIZE = vec3f(384.0, 128.0, 64.0);
 const TEMPEST_LIGHT_SIZE = vec3f(96.0, 64.0, 32.0);
@@ -27,7 +27,7 @@ const TEMPEST_FINE = 26.0;
 
 /// Radii are spaced more closely near the eye.
 fn tempestCoord(angle: f32, radius: f32, height: f32, size: vec3f) -> vec3f {
-  let u = pow(clamp((radius - TEMPEST_INNER) / (TEMPEST_REACH - TEMPEST_INNER), 0.0, 1.0), 0.6);
+  let u = pow(saturate((radius - TEMPEST_INNER) / (TEMPEST_REACH - TEMPEST_INNER)), 0.6);
   let across = clamp(vec2f(u, height / TEMPEST_TOP), 0.5 / size.yz, 1.0 - 0.5 / size.yz);
   return vec3f(angle / (2.0 * PI), across);
 }

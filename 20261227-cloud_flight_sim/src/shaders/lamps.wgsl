@@ -13,7 +13,12 @@ fn strobe() -> f32 {
   return exp(-sq((t - 0.06) / 0.022)) + exp(-sq((t - 0.24) / 0.022));
 }
 
-fn aircraftForward() -> vec3f { return normalize(trail[0].position - trail[1].position + vec3f(0.0, 0.0, 1e-4)); }
+/// Along the path, or along the nose of an aircraft that is slow enough to turn on the spot.
+fn aircraftForward() -> vec3f {
+  let right = trail[0].right;
+  let path = trail[0].position - trail[1].position + vec3f(0.0, 0.0, 1e-4);
+  return normalize(select(path, vec3f(right.z, 0.0, -right.x), trail[0].speed < 10.0));
+}
 
 /// Radiant intensity of the flames and of strobes that flash with a strength of `flashing`, in all directions.
 fn aircraftGlow(flashing: f32) -> vec3f {
@@ -24,7 +29,7 @@ fn aircraftGlow(flashing: f32) -> vec3f {
 fn flashLight(p: vec3f) -> vec3f {
   let away = frame.flash.xyz - p;
   // In the great storm it reaches much further.
-  let reach = mix(1e6, 3e7, frame.tempest.w);
+  let reach = mix(1e6, 3e7, tempestPresence());
   return frame.night * frame.flash.w * LIGHTNING_COLOR * 0.9 * reach / (dot(away, away) + reach);
 }
 

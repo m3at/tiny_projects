@@ -1,5 +1,6 @@
+import { createVolume } from '../gpu/memory.ts';
 import type { ComputeKernel, Resources } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import { BRICKS_PER_LEVEL, BrickBuffer, Clipmap } from './clipmap.ts';
 import { bakeNoise, type Samplers, type VolumeKernels } from './resources.ts';
 
@@ -37,18 +38,8 @@ export class CloudField {
     this.#generateBricks = new BrickBuffer(device, LEVELS);
     this.#lightBricks = new BrickBuffer(device, LEVELS);
 
-    const volume = (label: string, size: number) =>
-      device
-        .createTexture({
-          label,
-          dimension: '3d',
-          size: [size, size, size],
-          format: 'rgba16float',
-          usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-        })
-        .createView();
-    this.#clipOut = volume('clip field', CLIP_SIZE);
-    this.#lightOut = volume('light field', LIGHT_SIZE);
+    this.#clipOut = createVolume(device, Array(3).fill(CLIP_SIZE));
+    this.#lightOut = createVolume(device, Array(3).fill(LIGHT_SIZE));
     this.views = {
       clipField: this.#clipOut,
       lightField: this.#lightOut,
@@ -68,11 +59,10 @@ export class CloudField {
    * with it.
    */
   update(
-    encoder: GPUCommandEncoder,
+    recorder: Recorder,
     globals: Resources,
     x: number,
     z: number,
-    profiler: Profiler,
     flush: boolean,
     storm?: { views: Resources; light: ComputeKernel },
     forming = false,
@@ -80,7 +70,7 @@ export class CloudField {
     const resources = { ...globals, ...this.views, ...storm?.views };
     const generated = this.#clipmap.advance(x, z, flush ? BRICKS_PER_LEVEL : BRICKS_PER_FRAME);
     if (generated.some((batch) => batch.length > 0)) {
-      const pass = encoder.beginComputePass(profiler.mark('cloud bricks'));
+      const pass = recorder.compute('generate');
       this.#generateBricks.upload(generated, (count, _level, bricks) => {
         this.#generate.dispatch(
           pass,
@@ -98,7 +88,7 @@ export class CloudField {
     const lit = turns.map((turn, level) => [...turn, ...(flush ? [] : (generated[level] ?? []))]);
     this.#lightPhase = (this.#lightPhase + 1) % LIGHT_CYCLE;
     const { light } = storm ?? { light: this.#light };
-    const pass = encoder.beginComputePass(profiler.mark('cloud light'));
+    const pass = recorder.compute('lightMain');
     this.#lightBricks.upload(lit, (count, level, bricks) => {
       light.dispatch(
         pass,

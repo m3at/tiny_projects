@@ -24,17 +24,19 @@ struct Cockpit {
   power: f32,
   sunlight: vec3f,
   skylight: vec3f,
+  // Colour of the small lamps that light the instruments at night.
+  lamplight: vec3f,
   // Half the height of the view at a distance of 1.
   tangent: f32,
-  // Warning lamps from 0 to 1: stall, pull up, and assist off.
-  lamps: vec3f,
+  // Warning lamps from 0 to 1: stall, pull up, assist off, and water in the tanks.
+  lamps: vec4f,
   // Axes of the view, relative to the aircraft like the sun.
   viewRight: vec3f,
   viewUp: vec3f,
   viewForward: vec3f,
 }
 
-@group(0) @binding(0) var<uniform> cockpit: Cockpit;
+var<uniform> cockpit: Cockpit;
 
 struct FullViewVarying {
   @builtin(position) position: vec4f,
@@ -83,7 +85,7 @@ fn stroke(i: u32, instance: u32, ends: vec4f, style: vec4f) -> StrokeVarying {
 fn strokeDistance(in: StrokeVarying) -> f32 {
   let path = in.ends.zw - in.ends.xy;
   let offset = in.at - in.ends.xy;
-  let along = clamp(dot(offset, path) / max(dot(path, path), 1e-12), 0.0, 1.0);
+  let along = saturate(dot(offset, path) / max(dot(path, path), 1e-12));
   return length(offset - path * along) - mix(in.style.x, in.style.y, along);
 }
 

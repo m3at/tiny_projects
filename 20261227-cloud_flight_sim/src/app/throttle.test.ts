@@ -10,6 +10,7 @@ function lever(hasAfterburner = true) {
     throttle: 0.5,
     afterburner: false,
     brake: 0,
+    drop: false,
   };
   const throttle = new Throttle();
   const press = (faster: boolean, slower: boolean, seconds: number, flying = true) => {

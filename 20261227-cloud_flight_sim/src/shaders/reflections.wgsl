@@ -1,8 +1,8 @@
 // A small panorama of the world for the aircraft's glossy skin to mirror: sky, clouds and sea, without the
 // sun itself. Rows lie closer together near the horizon, where most of the detail is.
 
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
-@group(0) @binding(73) var reflectionsOut: texture_storage_2d<rgba16float, write>;
+var<storage, read> ambient: Ambient;
+var reflectionsOut: texture_storage_2d<rgba16float, write>;
 
 const PANORAMA = vec2f(192.0, 64.0);
 

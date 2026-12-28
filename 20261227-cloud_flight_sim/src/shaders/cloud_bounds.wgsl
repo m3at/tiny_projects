@@ -13,7 +13,7 @@ struct Bounds {
   wake: WakeReach,
 }
 
-@group(0) @binding(45) var<storage, read_write> boundsOut: array<Bounds>;
+var<storage, read_write> boundsOut: array<Bounds>;
 
 fn sliceOf(t: f32) -> u32 { return min(u32(log2(1.0 + t / SLICE_START) * SLICE_DENSITY), SLICES - 1u); }
 fn sliceStart(slice: u32) -> f32 { return (exp2(f32(slice) / SLICE_DENSITY) - 1.0) * SLICE_START; }

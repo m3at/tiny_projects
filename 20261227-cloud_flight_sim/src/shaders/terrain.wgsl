@@ -2,11 +2,11 @@
 // per level: r = height above sea level (m), g = distance (m) to the nearest
 // land, at least, or close to land and on it, minus the run per rise of the steepest climb around, ba = slope, uphill.
 
-@group(0) @binding(45) var terrainField: texture_2d_array<f32>;
+var terrainField: texture_2d_array<f32>;
 // r = water that runs or falls, g = glow of lava nearby, 1 where it is molten, b = bare ash above 0.5 and
 // spray of falling water below, r and g both 1 = limestone, a = how deep it lies between ridges, 0 where people have cleared
 // the forest.
-@group(0) @binding(48) var terrainCover: texture_2d_array<f32>;
+var terrainCover: texture_2d_array<f32>;
 
 const TERRAIN_LEVELS = 7u;
 const TERRAIN_SIZE = 1024.0;
@@ -22,15 +22,37 @@ const APPROACH_TILE = 4.0;
 const SUMMIT_BLOCK = 5u;
 const SUMMIT_BLOCKS = 1024u >> SUMMIT_BLOCK;
 
-/// How rocky the ground is, and how wooded, before any threshold: `broad` and `mottle` are noise, `cover` as in
-/// terrainCover, and `wide` the height of the surroundings.
-fn rockiness(steep: f32, mottle: vec4f, cover: vec4f, ash: f32) -> f32 {
-  return steep + (mottle.b - 0.5) * 0.3 + (0.5 - cover.a) * 0.16 + ash * 0.05;
+/// What decides on what grows or lies somewhere.
+struct Ground {
+  // As in terrainCover, but without water on limestone.
+  cover: vec4f,
+  limestone: f32,
+  ash: f32,
+  // Noise.
+  broad: vec4f,
+  mottle: vec4f,
+  // Height of the surroundings.
+  wide: f32,
+  // How rocky it is, and how wooded, before any threshold.
+  rocky: f32,
+  wooded: f32,
 }
-fn woodiness(steep: f32, broad: vec4f, mottle: vec4f, cover: vec4f, ash: f32, wide: f32, limestone: f32) -> f32 {
-  return broad.g * 0.6 + mottle.a * 0.35 + (cover.a - 0.5) * 0.35 + falloff(0.0, 0.2, steep) * 0.1
-    + falloff(1.0, 9.0, wide) * 0.25 - ash * 0.6 + 0.45 * limestone;
+
+/// `world` is the point with its height above the sea, `steep` 1 - cos of its slope, and `texels` as in `detailAt`.
+fn groundAt(p: vec2f, level: u32, world: vec3f, steep: f32, texels: f32) -> Ground {
+  var cover = textureSampleLevel(terrainCover, linearRepeat, terrainAt(p, level), level, 0.0);
+  let limestone = f32(cover.r * cover.g > 0.5);
+  cover = vec4f(cover.rg * (1.0 - limestone), cover.ba);
+  let broad = shapeAt(world / 2048.0, 0.0);
+  let mottle = detailAt(world / 256.0, texels);
+  let ash = max(2.0 * cover.b - 1.0, 0.0);
+  let wide = sampleTerrain(p, min(level + 5u, TERRAIN_LEVELS - 1u)).r;
+  return Ground(cover, limestone, ash, broad, mottle, wide,
+    steep + (mottle.b - 0.5) * 0.3 + (0.5 - cover.a) * 0.16 + ash * 0.05,
+    broad.g * 0.6 + mottle.a * 0.35 + (cover.a - 0.5) * 0.35 + falloff(0.0, 0.2, steep) * 0.1
+      + falloff(1.0, 9.0, wide) * 0.25 - ash * 0.6 + 0.45 * limestone);
 }
+
 /// From the darkest leaves to the lightest.
 fn leafColor(x: f32) -> vec3f { return mix(vec3f(0.013, 0.032, 0.009), vec3f(0.045, 0.066, 0.015), saturate(x)); }
 

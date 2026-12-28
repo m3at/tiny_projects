@@ -29,7 +29,7 @@ fn beamFragment(in: StrokeVarying) -> @location(0) vec4f {
   let ink = mix(cockpit.ink, cockpit.warning, in.style.w);
 
   // The beam draws one stroke after another, so brightness runs through them in a slow beat.
-  let beat = 0.9 + 0.1 * cos(6.2832 * (in.order * 1.5 - cockpit.time * 0.7));
+  let beat = 0.9 + 0.1 * cos(6.28 * (in.order * 1.5 - cockpit.time * 0.7));
   let tick = floor(cockpit.time * 30.0);
   let flicker = 1.0 - (0.07 + 0.35 * cockpit.disturbance) * cockpitHash(vec2f(tick, 3.0));
   // Fine lines, and a dim bar that rolls up the glass every few seconds.

@@ -49,8 +49,8 @@ fn waterspouts(layers: Layers, uv: vec2f, dir: vec3f, surface: f32, clouds: f32,
     let x = miss / radius;
     let twist = asin(clamp(x, -1.0, 1.0)) / (2.0 * PI);
     let rise = height / 1100.0 - 0.09 * frame.time;
-    let strands = textureSampleLevel(shapeTile, linearRepeat, vec3f(twist - 0.12 * turn, rise * 0.35 + 1.6 * twist, spout.phase), 0.0);
-    let torn = textureSampleLevel(detailTile, linearRepeat, vec3f(twist * 1.5 - 0.2 * turn, rise * 2.0 + 2.0 * twist, spout.phase), 0.0);
+    let strands = shapeAt(vec3f(twist - 0.12 * turn, rise * 0.35 + 1.6 * twist, spout.phase), 0.0);
+    let torn = detailAt(vec3f(twist * 1.5 - 0.2 * turn, rise * 2.0 + 2.0 * twist, spout.phase), 0.0);
     let q = x / (0.45 + 0.75 * strands.r + 0.8 * (torn.r - 0.38));
     let wall = sqrt(max(1.0 - q * q, 0.0)) - 0.8 * sqrt(max(0.62 - q * q, 0.0));
     var tau = 3.2 * wall * (0.25 + 1.3 * strands.g + 0.7 * torn.g) * smoothstep(0.0, 0.05, s) * falloff(0.75, 1.05, s) * falloff(0.75, 1.0, abs(q));
@@ -69,7 +69,7 @@ fn waterspouts(layers: Layers, uv: vec2f, dir: vec3f, surface: f32, clouds: f32,
         let around = v.xz - spout.foot;
         let r = length(around) / reach;
         let spiral = atan2(around.y, around.x) + turn * 0.5 - 2.5 * r;
-        let whirl = textureSampleLevel(detailTile, linearRepeat, vec3f(cos(spiral) * r, level / reach - 0.25 * frame.time, sin(spiral) * r) * 0.8, 0.0);
+        let whirl = detailAt(vec3f(cos(spiral) * r, level / reach - 0.25 * frame.time, sin(spiral) * r) * 0.8, 0.0);
         // High and thin in the middle, low further out.
         let top = reach * (0.12 + 0.55 * exp(-6.0 * r * r)) * (0.3 + 1.6 * whirl.r);
         spray += 0.012 * stride * falloff(0.25, 1.0, r) * exp(-max(level, 0.0) / top) * smoothstep(0.25, 0.65, whirl.g);

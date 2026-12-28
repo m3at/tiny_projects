@@ -1,8 +1,8 @@
 // Everything behind the clouds: sky, sun, cirrus, islands and ocean. Outputs radiance and distance.
 
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
-@group(0) @binding(51) var approach: texture_2d_array<f32>;
-@group(0) @binding(46) var<storage, read> cloudCover: array<f32>;
+var<storage, read> ambient: Ambient;
+var approach: texture_2d_array<f32>;
+var<storage, read> cloudCover: array<f32>;
 
 struct SurfaceOutput {
   // Radiance, and the opacity of high clouds in it that may also hide the cumulus.
@@ -17,7 +17,7 @@ fn background(in: SurfaceVarying, uv: vec2f, dir: vec3f, distance: f32, land: bo
   if (distance < SKY) {
     let haze = aerialPerspective(uv, distance);
     if (land) { return shadeTerrain(dir, distance, noise) * haze.a + haze.rgb; }
-    return shadeOcean(dir, distance, in.wake, noise) * haze.a + haze.rgb;
+    return shadeOcean(dir, distance, in, noise) * haze.a + haze.rgb;
   }
 
   var color = skyRadiance(dir) + nightSky(dir, viewRay(in.uv)) + rareSky(dir, noise);
@@ -25,9 +25,8 @@ fn background(in: SurfaceVarying, uv: vec2f, dir: vec3f, distance: f32, land: bo
   let edge = acos(clamp(mu, -1.0, 1.0)) / SUN_ANGULAR_RADIUS;
   if (edge < 1.3) {
     let limb = sqrt(max(1.0 - edge * edge, 0.0));
-    let r = ATMO_BOTTOM + frame.altitude * 1e-3;
     // Well below the physical radiance, which would only drown the bloom.
-    color += frame.sunlight * transmittanceTo(r, dir.y) * 60.0 * (0.3 + 0.7 * limb) * falloff(0.9, 1.1, edge);
+    color += frame.sunlight * airAbove(dir) * 60.0 * (0.3 + 0.7 * limb) * falloff(0.9, 1.1, edge);
   }
   return color;
 }
@@ -42,7 +41,7 @@ fn drawSurface(in: SurfaceVarying) -> SurfaceOutput {
   // Opaque clouds hide what is beyond, so land is not looked for there.
   let cover = select(1e9, covered, covered > 0.0);
   let ahead = textureLoad(approach, vec2u(in.position.xy / APPROACH_TILE), 0, 0).rg;
-  let sea = intersectShell(dir, 0.0).x;
+  let sea = castSea(dir, intersectShell(dir, 0.0).x);
   // The ray meets no land before `ahead.r`.
   let shore = castTerrain(dir, ahead.r, min(select(TERRAIN_RANGE, min(sea, TERRAIN_RANGE), sea > 0.0), cover));
   let end = select(select(SKY, sea, sea > 0.0), shore, shore > 0.0);

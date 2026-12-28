@@ -17,17 +17,99 @@ export type Ambience = {
   gale: number;
   /** Of a volcano. */
   rumble: number;
+  /** Waves against a drifting hull, and water that rushes along a fast one. */
+  lapping: number;
+  rush: number;
+  /** Tanks that fill, and that empty. */
+  gurgle: number;
+  pour: number;
 };
 
-/** Noise that never stops: how it is filtered, how loud it gets, and the pace and depth of its swells. */
+/** How an engine sounds without power, and what full power adds. */
+type Range = readonly [idle: number, power: number];
+type Engine = {
+  /** Pitch of the propeller in Hz, and that of the three voices relative to it. */
+  pitch: Range;
+  harmonics: readonly [number, number, number];
+  gain: Range;
+  tone: Range;
+  /** A turbine or an electric motor. */
+  whine: { pitch: Range; gain: Range };
+  /** Exhaust, or air that propellers churn. */
+  roar: { tone: Range; gain: Range };
+};
+const SILENT: Range = [0, 0];
+const ENGINES: Record<AircraftModel, Engine> = {
+  propeller: {
+    pitch: [38, 34],
+    harmonics: [1, 1.5, 3.01],
+    gain: [0.03, 0.07],
+    tone: [220, 620],
+    whine: { pitch: [900, 1500], gain: SILENT },
+    roar: { tone: [130, 260], gain: SILENT },
+  },
+  // Electric: a soft hum, and a hint of its propeller.
+  seaplane: {
+    pitch: [62, 48],
+    harmonics: [1, 2, 3.01],
+    gain: [0.006, 0.02],
+    tone: [160, 260],
+    whine: { pitch: [190, 270], gain: [0.002, 0.01] },
+    roar: { tone: [300, 500], gain: [0, 0.012] },
+  },
+  // Two turboprops that are not quite in step, so they beat against each other.
+  scooper: {
+    pitch: [34, 12],
+    harmonics: [1, 2.03, 1.015],
+    gain: [0.05, 0.14],
+    tone: [230, 560],
+    whine: { pitch: [900, 700], gain: [0.0008, 0.0015] },
+    roar: { tone: [150, 260], gain: [0.03, 0.16] },
+  },
+  jet: {
+    pitch: [38, 34],
+    harmonics: [1, 1.5, 3.01],
+    gain: SILENT,
+    tone: [220, 620],
+    whine: { pitch: [900, 1500], gain: [0.004, 0.006] },
+    roar: { tone: [130, 260], gain: [0.05, 0.16] },
+  },
+};
+
+/**
+ * Noise that never stops: how it is filtered, how loud it gets, the pace and depth of its swells, and the
+ * seconds in which it follows.
+ */
 const BEDS: Record<
   keyof Ambience,
-  { filter: BiquadFilterOptions; gain: number; pace: number; depth: number }
+  { filter: BiquadFilterOptions; gain: number; pace: number; depth: number; lag?: number }
 > = {
   surf: { filter: { type: 'lowpass', frequency: 750 }, gain: 0.3, pace: 0.13, depth: 0.55 },
   rain: { filter: { type: 'highpass', frequency: 1500 }, gain: 0.09, pace: 0.4, depth: 0.2 },
   gale: { filter: { type: 'bandpass', frequency: 270, Q: 2.5 }, gain: 0.9, pace: 0.21, depth: 0.5 },
   rumble: { filter: { type: 'lowpass', frequency: 75, Q: 2 }, gain: 1.6, pace: 0.7, depth: 0.4 },
+  lapping: { filter: { type: 'bandpass', frequency: 420 }, gain: 0.12, pace: 0.55, depth: 0.8 },
+  rush: {
+    filter: { type: 'bandpass', frequency: 600, Q: 0.6 },
+    gain: 0.24,
+    pace: 2.1,
+    depth: 0.25,
+    lag: 0.12,
+  },
+  gurgle: {
+    filter: { type: 'bandpass', frequency: 340, Q: 5 },
+    gain: 1.6,
+    pace: 6.5,
+    depth: 0.75,
+    lag: 0.2,
+  },
+  pour: {
+    filter: { type: 'lowpass', frequency: 620 },
+    gain: 0.55,
+    pace: 3.7,
+    depth: 0.2,
+    lag: 0.12,
+  },
 };
 /** What calls now and then: how far that carries in metres, and the shortest and longest pause in seconds. */
 const VOICES = {
@@ -42,6 +124,8 @@ const BED_NAMES = Object.keys(BEDS) as (keyof Ambience)[];
 
 /** Of thunder up close. */
 const LOUDNESS = 1.1;
+/** Of the hardest landing on water, and the speed in m/s that makes one. */
+const SPLASH = { loudness: 0.7, hard: 5 };
 
 /** Synthesised engine, wind, weather and thunder. */
 export class FlightSound {
@@ -80,22 +164,27 @@ export class FlightSound {
       parameter.setTargetAtTime(value, now, lag);
     const jet = model === 'jet';
 
-    const pitch = 38 + power * 34 + speed * 0.05;
-    for (const { oscillator, harmonic } of oscillators) {
-      set(oscillator.frequency, pitch * harmonic, 0.12);
-    }
-    set(engine.gain, jet ? 0 : 0.03 + power * 0.07);
-    set(tone.frequency, 220 + power * 620);
+    const sound = ENGINES[model];
+    const at = ([idle, more]: Range) => idle + power * more;
+    const pitch = at(sound.pitch) + speed * 0.05;
+    oscillators.forEach((oscillator, i) => {
+      set(oscillator.frequency, pitch * (sound.harmonics[i] ?? 1), 0.12);
+    });
+    set(engine.gain, at(sound.gain));
+    set(tone.frequency, at(sound.tone));
 
-    set(turbine.frequency, 900 + power * 1500, 0.5);
-    set(whine.gain, jet ? 0.004 + power * 0.006 : 0);
-    set(roar.gain, jet ? 0.05 + power * 0.16 + afterburner * 0.32 : 0, 0.25);
-    set(roarTone.frequency, 130 + power * 260 + afterburner * 240, 0.3);
+    set(turbine.frequency, at(sound.whine.pitch), 0.5);
+    set(whine.gain, at(sound.whine.gain));
+    set(roar.gain, at(sound.roar.gain) + afterburner * 0.32, 0.25);
+    set(roarTone.frequency, at(sound.roar.tone) + afterburner * 240, 0.3);
 
     set(wind.gain, Math.min((speed / 200) ** 2, 1.4) * (jet ? 0.1 : 0.16), 0.2);
     set(windTone.frequency, 250 + Math.min(speed, 500) * 4, 0.2);
 
-    for (const name of BED_NAMES) set(beds[name].gain, ambience[name] * BEDS[name].gain, 0.6);
+    for (const name of BED_NAMES) {
+      const { gain, lag = 0.6 } = BEDS[name];
+      set(beds[name].gain, ambience[name] * gain, lag);
+    }
   }
 
   /** Lets gulls cry and ships sound their horns. `right` is the direction of the listener's right ear. */
@@ -159,6 +248,22 @@ export class FlightSound {
     }
   }
 
+  /** A hull that meets the water at some speed in m/s. */
+  splash(speed: number) {
+    if (this.#graph?.context.state !== 'running') return;
+    const { context, noise, output } = this.#graph;
+    const now = context.currentTime;
+    const force = Math.min(speed / SPLASH.hard, 1);
+    const source = new AudioBufferSourceNode(context, { buffer: noise });
+    const tone = new BiquadFilterNode(context, { type: 'lowpass', frequency: 500 + 1800 * force });
+    tone.frequency.setTargetAtTime(260, now, 0.15 + 0.25 * force);
+    const level = new GainNode(context, { gain: 0 });
+    level.gain.setTargetAtTime(SPLASH.loudness * force ** 0.8, now, 0.008);
+    level.gain.setTargetAtTime(0, now + 0.05, 0.08 + 0.3 * force);
+    source.connect(tone).connect(level).connect(output);
+    source.start(now, Math.random() * (noise.duration / 2));
+  }
+
   /** One part of a roll of thunder: a crack up close, a long low rumble from afar. */
   thunder(distance: number) {
     if (this.#graph?.context.state !== 'running') return;
@@ -191,15 +296,15 @@ function createGraph() {
   const engine = silent();
   tone.connect(engine).connect(output);
   const voices = [
-    { type: 'sawtooth', harmonic: 1, gain: 0.6 },
-    { type: 'triangle', harmonic: 1.5, gain: 0.5 },
-    { type: 'sawtooth', harmonic: 3.01, gain: 0.12 },
+    { type: 'sawtooth', gain: 0.6 },
+    { type: 'triangle', gain: 0.5 },
+    { type: 'sawtooth', gain: 0.12 },
   ] as const;
-  const oscillators = voices.map(({ type, harmonic, gain }) => {
+  const oscillators = voices.map(({ type, gain }) => {
     const oscillator = new OscillatorNode(context, { type });
     oscillator.connect(new GainNode(context, { gain })).connect(tone);
     oscillator.start();
-    return { oscillator, harmonic };
+    return oscillator;
   });
 
   const turbine = new OscillatorNode(context, { type: 'triangle', frequency: 900 });
@@ -220,9 +325,12 @@ function createGraph() {
   const bed = ({ filter, pace, depth }: (typeof BEDS)[keyof Ambience]) => {
     const level = silent();
     const swell = new GainNode(context, { gain: 1 - depth });
-    const waves = new OscillatorNode(context, { frequency: pace });
-    waves.connect(new GainNode(context, { gain: depth })).connect(swell.gain);
-    waves.start();
+    // Two that never line up, or it would tick like a clock.
+    for (const frequency of [pace, 1.62 * pace]) {
+      const waves = new OscillatorNode(context, { frequency });
+      waves.connect(new GainNode(context, { gain: depth / 2 })).connect(swell.gain);
+      waves.start();
+    }
     source
       .connect(new BiquadFilterNode(context, filter))
       .connect(swell)

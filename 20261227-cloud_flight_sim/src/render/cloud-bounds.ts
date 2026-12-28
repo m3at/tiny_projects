@@ -1,5 +1,6 @@
-import { ComputeKernel, pipelinesReady, type Resources } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import { createMemory } from '../gpu/memory.ts';
+import { ComputeKernel, compiled, type Resources } from '../gpu/pass.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import { cloudBoundsShader, cloudCoverShader } from '../shaders/index.ts';
 
 type Size = [number, number];
@@ -32,12 +33,10 @@ export class CloudBounds {
 
   /** Separate from the constructor because the first images can do without, just take longer. */
   async compile() {
-    const kernels = {
+    this.#kernels = await compiled(this.#device, {
       bounds: new ComputeKernel(this.#device, cloudBoundsShader, 'boundClouds'),
       cover: new ComputeKernel(this.#device, cloudCoverShader, 'coverSurface'),
-    };
-    await pipelinesReady(this.#device);
-    this.#kernels = kernels;
+    });
   }
 
   /** Starts over for a march and a surface pass at the given resolutions. */
@@ -46,16 +45,11 @@ export class CloudBounds {
     this.#views?.cloudBounds.buffer.destroy();
     this.#views?.cloudCover.buffer.destroy();
     // All zeros, which rules out and hides nothing.
-    const allocate = (label: string, [columns, rows]: Size, stride: number) => ({
-      buffer: this.#device.createBuffer({
-        label,
-        size: columns * rows * stride,
-        usage: GPUBufferUsage.STORAGE,
-      }),
-    });
+    const allocate = ([columns, rows]: Size, stride: number) =>
+      createMemory(this.#device, columns * rows * stride, GPUBufferUsage.STORAGE);
     this.#views = {
-      cloudBounds: allocate('cloud bounds', this.#sizes.bounds, STRIDE),
-      cloudCover: allocate('cloud cover', this.#sizes.cover, 4),
+      cloudBounds: allocate(this.#sizes.bounds, STRIDE),
+      cloudCover: allocate(this.#sizes.cover, 4),
     };
   }
 
@@ -64,11 +58,11 @@ export class CloudBounds {
   }
 
   /** `resources` include the clouds of the previous frame. */
-  update(encoder: GPUCommandEncoder, resources: Resources, profiler: Profiler) {
+  update(recorder: Recorder, resources: Resources) {
     if (!this.#kernels || !this.#views) return;
     const { cloudBounds: boundsOut, cloudCover: coverOut } = this.#views;
     const all = { ...resources, boundsOut, coverOut };
-    const pass = encoder.beginComputePass(profiler.mark('cloud bounds'));
+    const pass = recorder.compute('boundClouds');
     for (const name of ['bounds', 'cover'] as const) {
       const [columns, rows] = this.#sizes[name];
       this.#kernels[name].dispatch(

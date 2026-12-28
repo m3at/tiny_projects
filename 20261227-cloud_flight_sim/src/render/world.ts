@@ -1,11 +1,12 @@
+import { createMemory } from '../gpu/memory.ts';
 import {
   ComputeKernel,
-  pipelinesReady,
+  compiled,
   type RasterOptions,
   RasterPipeline,
   type Resources,
 } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import { glowShader, scatterShader, worldShader } from '../shaders/index.ts';
 import { OVERLAY } from './aircraft.ts';
@@ -13,14 +14,16 @@ import { WORLD_WRAP } from './clipmap.ts';
 import { islandsAround } from './islands.ts';
 
 import {
-  type Camera,
-  DETAIL,
-  FADE,
-  type Glow,
-  GlowKind,
-  type Instance,
-  Population,
-} from './population.ts';
+  BROADLEAVES,
+  CLEARINGS,
+  firstInstance,
+  GRID,
+  PLANTED,
+  SETTLE,
+  SHADOWS,
+  TREES,
+} from './planting.ts';
+import { type Camera, type Glow, type Instance, Population } from './population.ts';
 import type { Heights } from './survey.ts';
 import { MODELS, type Model, WORLD_VERTEX, type WorldMesh } from './world-mesh.ts';
 
@@ -28,31 +31,6 @@ import { MODELS, type Model, WORLD_VERTEX, type WorldMesh } from './world-mesh.t
 const INSTANCE = 48;
 /** Bytes per indirect draw. */
 const DRAW = 20;
-/** Tree models with the most instances that the grid in scatter.wgsl can yield of each, then those that cast
- * their shadows, for which the next coarser version is good enough. */
-const PLANTED = [
-  ['palm', 0, 3000],
-  ['palm', 1, 9000],
-  ['palm', 2, 14000],
-  ['tree', 0, 3000],
-  ['tree', 1, 9000],
-  ['tree', 2, 9000],
-  ['tree', 3, 14000],
-  ['palm', 1, 3000],
-  ['palm', 2, 9000],
-  ['tree', 1, 3000],
-  ['tree', 2, 9000],
-] as const;
-const BROADLEAVES = 3;
-const SHADOWS = 7;
-/**
- * Trees stand on a grid of `cell` metres, which divides WORLD_WRAP. Of the `rings` around the camera, which
- * are `size` cells wide, each has cells twice as wide as the last. One tile of cells is planted at once.
- */
-const GRID = { cell: 10.24, size: 160, rings: 4, tile: 8 } as const;
-const CLEARINGS = 4;
-/** Marks, in place of a ring, a group of things to be set on the ground. */
-const SETTLE = -1;
 /** Most things that the CPU can place in one frame. */
 const PROPS = 6000;
 /** Most lights in one frame, and floats for each. */
@@ -93,33 +71,6 @@ const BUFFERS: GPUVertexBufferLayout[] = [
     ]),
   },
 ];
-
-const firstInstance = PLANTED.map((_, i) =>
-  PLANTED.slice(0, i).reduce((sum, [, , capacity]) => sum + capacity, 0),
-);
-const TREES = PLANTED.reduce((sum, [, , capacity]) => sum + capacity, 0);
-
-const scatterSource = [
-  `const TREE_CELL = ${GRID.cell};`,
-  `const WRAP_CELLS = ${WORLD_WRAP / GRID.cell};`,
-  `const RING_CELLS = ${GRID.size};`,
-  `const TREE_RINGS = ${GRID.rings}u;`,
-  `const SETTLE = ${SETTLE};`,
-  `const CLEARINGS = ${CLEARINGS};`,
-  `const DETAIL = array(${DETAIL.map((limit) => limit.toFixed(1)).join(', ')});`,
-  `const FADE = ${FADE};`,
-  `const PALM_DRAWS = 0u;`,
-  `const TREE_DRAWS = ${BROADLEAVES}u;`,
-  `const SHADOW_DRAWS = ${SHADOWS}u;`,
-  `const FIRST_INSTANCE = array(${firstInstance.map((n) => `${n}u`).join(', ')});`,
-  `const CAPACITY = array(${PLANTED.map(([, , capacity]) => `${capacity}u`).join(', ')});`,
-  scatterShader,
-].join('\n');
-
-const glowSource = [
-  ...Object.entries(GlowKind).map(([name, id]) => `const ${name.toUpperCase()} = ${id}u;`),
-  glowShader,
-].join('\n');
 
 /** The tiles of the grid that may have trees in view: [x, z, ring, 0] each. */
 function plantedTiles({ position: [x, y, z], forward, corner }: Camera) {
@@ -188,8 +139,7 @@ export class World {
 
   constructor(device: GPUDevice) {
     this.#device = device;
-    const buffer = (size: number, usage: number) =>
-      device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
+    const buffer = (size: number, usage: number) => createMemory(device, size, usage).buffer;
 
     const built = Object.entries(MODELS).flatMap(([model, details]) =>
       details.map((build) => ({ model: model as Model, mesh: build() as WorldMesh })),
@@ -247,7 +197,7 @@ export class World {
   async compile(heights: Heights) {
     const device = this.#device;
     this.#population.heights = heights;
-    const populate = new ComputeKernel(device, scatterSource, 'populate');
+    const populate = new ComputeKernel(device, scatterShader, 'populate');
     const raster = (
       vertex: string,
       fragment: string,
@@ -273,17 +223,16 @@ export class World {
     const shadow = raster('shadowVertex', 'shadowFragment', true);
     const decal = raster('decalVertex', 'decalFragment', false);
     const glow = raster('glowVertex', 'glowFragment', false, {
-      source: glowSource,
+      source: glowShader,
       buffers: [],
       primitive: { topology: 'triangle-strip' },
     });
-    await pipelinesReady(device);
-    this.#pipelines = { populate, crowns, solid, shadow, decal, glow };
+    this.#pipelines = await compiled(device, { populate, crowns, solid, shadow, decal, glow });
   }
 
   /** Decides what there is to draw. Comes before `draw`, outside of any pass. */
   update(
-    encoder: GPUCommandEncoder,
+    recorder: Recorder,
     resources: Resources,
     view: Camera,
     aircraft: { position: Vec3; velocity: Vec3 },
@@ -291,7 +240,6 @@ export class World {
     gloom: (x: number, z: number) => number,
     wind: [number, number],
     time: number,
-    profiler: Profiler,
   ) {
     if (!this.#pipelines) return;
     const population = this.#population;
@@ -314,7 +262,7 @@ export class World {
     for (let group = 0; group * 64 < count; group++) tiles.push(group, 0, SETTLE, 0);
     queue.writeBuffer(this.#tiles, 0, new Int32Array(tiles));
     if (tiles.length === 0) return;
-    const pass = encoder.beginComputePass(profiler.mark('world'));
+    const pass = recorder.compute('populate');
     this.#pipelines.populate.dispatch(pass, { ...resources, ...this.#planting }, tiles.length / 4);
     pass.end();
   }

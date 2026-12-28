@@ -1,8 +1,7 @@
 // Mist that a low pass throws up from the water: two rows of puffs along the trail, drawn together
 // with the aircraft.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
+var<storage, read> ambient: Ambient;
 
 struct SprayVarying {
   @builtin(position) position: vec4f,
@@ -23,16 +22,16 @@ fn sprayVertex(@builtin(vertex_index) i: u32, @builtin(instance_index) puff: u32
   var out: SprayVarying;
   out.position = vec4f(0.0, 0.0, -1.0, 1.0);
   let stretch = puff / (2u * SPRAY_PUFFS);
-  let newer = trail[stretch];
-  let older = trail[stretch + 1u];
-  let path = newer.position - older.position;
+  let path = trail[stretch].position - trail[stretch + 1u].position;
   let along = (f32(puff / 2u % SPRAY_PUFFS) + 0.5) * SPRAY_SPACING / max(length(path), 1e-3);
-  let age = mix(older.age, newer.age, along);
+  let craft = trailBetween(stretch, 1.0 - along);
+  let age = craft.age;
   if (along > 1.0 || age > SPRAY_SECONDS) { return out; }
-  let origin = older.position + path * along;
-  let speed = mix(older.speed, newer.speed, along);
+  let origin = craft.position;
+  let speed = craft.speed;
   let strength = wash(altitudeAt(origin), speed);
-  if (strength <= 0.0) { return out; }
+  // What a hull throws up itself is in splash.wgsl.
+  if (strength <= 0.0 || aircraft.hull.z > 0.0) { return out; }
 
   // The moment it was thrown up never changes, so it serves as the seed. Next to the aircraft a
   // different puff takes each place in every frame, so there they have to look alike.
@@ -40,7 +39,7 @@ fn sprayVertex(@builtin(vertex_index) i: u32, @builtin(instance_index) puff: u32
   let passed = frame.time - age;
   let seed = passed * vec3f(97.0, 9.0, 143.0) + side * vec3f(1.0, 2.0, 4.0);
   let random = 0.5 + 0.5 * sin(seed) * vec3f(1.0, 1.6, 1.0) * (1.0 - 0.85 * exp(-3.0 * age));
-  let outward = normalize(vec2f(-path.z, path.x) + 1e-5) * side;
+  let outward = normalize(turned(path.xz) + 1e-5) * side;
   // It is at its fiercest within two lengths of the aircraft.
   let burst = 1.0 - exp(-(age * speed + 6.0) / 11.0);
   let reach = 3.5 + (6.0 + 7.0 * random.x) * burst + 1.5 * age;
@@ -80,6 +79,16 @@ fn sprayVertex(@builtin(vertex_index) i: u32, @builtin(instance_index) puff: u32
   return out;
 }
 
+/// Metres to whatever is behind a point.
+fn clearance(p: vec3f) -> f32 {
+  return surfaceAt(screenUv(p)) - length(p);
+}
+
+/// Normal of a puff as a ball, at a point of the image that is seen along `dir`.
+fn domed(corner: vec2f, dir: vec3f) -> vec3f {
+  return normalize(corner.x * frame.right + corner.y * frame.up - dir * sqrt(1.0 - dot(corner, corner)));
+}
+
 @fragment
 fn sprayFragment(in: SprayVarying) -> @location(0) vec4f {
   let radial = dot(in.corner, in.corner);
@@ -100,15 +109,12 @@ fn sprayFragment(in: SprayVarying) -> @location(0) vec4f {
   let shape = 0.6 * coarse + 0.4 * detail;
   let body = dense + 1.2 * detail;
   let height = altitudeAt(in.at);
-  let ndc = vec2f(dot(in.at, frame.right) / dot(frame.right, frame.right), -dot(in.at, frame.up) / dot(frame.up, frame.up));
-  let uv = clamp(ndc / dot(in.at, frame.forward) * 0.5 + 0.5, vec2f(0.0), vec2f(0.9999));
-  let behind = textureLoad(surfaceDistance, vec2u(uv * frame.size), 0).r - length(in.at);
-  let alpha = in.opacity * smoothstep(0.0, 1.3, body) * falloff(0.6, 1.0, radial) * smoothstep(-0.5, 2.0, height) * smoothstep(-1.0, 2.0, behind);
+  let alpha = in.opacity * smoothstep(0.0, 1.3, body) * falloff(0.6, 1.0, radial) * smoothstep(-0.5, 2.0, height) * smoothstep(-1.0, 2.0, clearance(in.at));
   if (alpha < 0.004) { discard; }
 
   let dir = normalize(in.at);
   let mu = dot(dir, frame.light);
-  let facing = normalize(in.corner.x * frame.right + in.corner.y * frame.up - dir * sqrt(1.0 - radial));
+  let facing = domed(in.corner, dir);
   let lit = 0.45 + 0.55 * dot(facing, frame.light) + 0.7 * (shape - 0.5);
   // Thin mist glows when the sun is behind it.
   let glow = henyeyGreenstein(mu, 0.75) * (1.0 - 0.6 * alpha);

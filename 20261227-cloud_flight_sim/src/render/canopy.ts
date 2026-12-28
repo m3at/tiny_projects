@@ -1,5 +1,5 @@
-import { uniformData } from '../gpu/layout.ts';
-import { OVER, pipelinesReady, RasterPipeline, type Resources } from '../gpu/pass.ts';
+import { Uniform } from '../gpu/layout.ts';
+import { compiled, OVER, RasterPipeline, type Resources } from '../gpu/pass.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import { canopyShader } from '../shaders/index.ts';
 
@@ -13,9 +13,7 @@ const DRY = 0.8;
 export class Canopy {
   readonly #device: GPUDevice;
   readonly #format: GPUTextureFormat;
-  readonly #uniform = uniformData(canopyShader, 'canopy');
-  readonly #buffer: GPUBuffer;
-  readonly #resources: Resources;
+  readonly #uniform: Uniform;
   #drops?: RasterPipeline;
   /** From 0 to 1. */
   #wet = 0;
@@ -23,11 +21,7 @@ export class Canopy {
   constructor(device: GPUDevice, format: GPUTextureFormat) {
     this.#device = device;
     this.#format = format;
-    this.#buffer = device.createBuffer({
-      size: this.#uniform.buffer.byteLength,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    this.#resources = { canopy: { buffer: this.#buffer } };
+    this.#uniform = new Uniform(device, canopyShader, 'Canopy');
   }
 
   /** For all but the first image. */
@@ -38,11 +32,10 @@ export class Canopy {
       targets: [{ format: this.#format, blend: OVER }],
       primitive: { topology: 'triangle-strip' },
     });
-    await pipelinesReady(this.#device);
-    this.#drops = drops;
+    this.#drops = await compiled(this.#device, drops);
   }
 
-  /** `rain` and `cloud` are how much of either there is around the aircraft, from 0 to 1. */
+  /** `rain`, or spray, and `cloud` are how much of either there is around the aircraft, from 0 to 1. */
   update(rain: number, cloud: number, dt: number) {
     const wetting = Math.min(Math.max(1.5 * rain, 1.2 * cloud), 1);
     this.#wet += (wetting - this.#wet) * (1 - Math.exp(-dt / (wetting > this.#wet ? SOAK : DRY)));
@@ -59,8 +52,7 @@ export class Canopy {
     if (!this.#drops || drops < 10) return;
     const { right, up, forward } = axes;
     this.#uniform.set({ right, up, forward, drops, wind: speed / 100 });
-    this.#device.queue.writeBuffer(this.#buffer, 0, this.#uniform.buffer);
-    this.#drops.bind(pass, { ...resources, ...this.#resources });
+    this.#drops.bind(pass, { ...resources, canopy: this.#uniform.binding });
     pass.draw(4, drops);
   }
 }

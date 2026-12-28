@@ -125,7 +125,7 @@ function finish(builder: MeshBuilder, { flex, occlusion, facing }: Shape = {}): 
 }
 
 /** A pole along a path of [x, y, z, radius], never drawn thinner than a pixel. */
-function pole(b: MeshBuilder, path: number[][], sides: number, substance: number = Substance.Rig) {
+function pole(b: MeshBuilder, path: number[][], substance: number = Substance.Rig, sides = 4) {
   const [first = [], last = []] = [path[0], path.at(-1)];
   const [dx = 0, dy = 0, dz = 0] = [0, 1, 2].map((k) => (last[k] ?? 0) - (first[k] ?? 0));
   const length = Math.hypot(dx, dy, dz);
@@ -162,7 +162,7 @@ function palm(fronds: number, segments: number, trunk: number): WorldMesh {
       lerp(0.24, 0.14, s) + (i === 0 ? 0.12 : 0),
     ];
   });
-  pole(b, path, trunk > 3 ? 5 : 3, Substance.Bark);
+  pole(b, path, Substance.Bark, trunk > 3 ? 5 : 3);
   const crown: Vec3 = [bend(1), height, 0];
   for (let i = 0; i < fronds; i++) {
     const age = (i + 0.5) / fronds;
@@ -199,7 +199,7 @@ function palm(fronds: number, segments: number, trunk: number): WorldMesh {
       p[1] += step * Math.sin(elevation);
       p[2] += hz * step * Math.cos(elevation);
     }
-    b.sheet(rows, uv, Substance.Frond);
+    b.sheet(rows, Substance.Frond, uv);
   }
   const away = (p: Vec3) => Math.hypot(p[0] - crown[0], p[1] - crown[1], p[2]);
   return finish(b, {
@@ -226,8 +226,8 @@ function broadleaf(columns: number, billows: number): WorldMesh {
       [0.3, 6, 0.1, 0.32],
       [0, 9, 0, 0.2],
     ],
-    columns > 6 ? 5 : 3,
     Substance.Bark,
+    columns > 6 ? 5 : 3,
   );
   const centres: [Vec3, number][] = [];
   for (let i = 0; i < billows; i++) {
@@ -247,8 +247,8 @@ function broadleaf(columns: number, billows: number): WorldMesh {
           [0, 5.5, 0, 0.2],
           [...centre, 0.08],
         ],
-        3,
         Substance.Bark,
+        3,
       );
     }
     const rings = ellipsoid(centre, [size, size * 0.66, size], columns);
@@ -279,31 +279,33 @@ function broadleaf(columns: number, billows: number): WorldMesh {
 
 type Room = [width: number, length: number, height: number];
 
+/** A solid along z between two ends, from its outline seen along the way. */
+function prism(b: MeshBuilder, outline: number[][], ends: number[], substance: number) {
+  const section = (z: number) => ({ points: outline.map(([x = 0, y = 0]): Vec3 => [x, y, z]) });
+  b.loft(ends.map(section), substance);
+}
+
 /** Walls with a gabled roof whose ridge runs along z. */
 function gable(b: MeshBuilder, [w, l, h]: Room, rise: number, [x, y, z]: Vec3, wall: number) {
-  const [half, end] = [w / 2, l / 2];
-  const section = (at: number) => ({
-    points: [
-      [x - half, y - 2.5, z + at],
-      [x + half, y - 2.5, z + at],
-      [x + half, y + h, z + at],
-      [x, y + h + rise, z + at],
-      [x - half, y + h, z + at],
-    ] as Vec3[],
-  });
-  b.loft([section(-end), section(end)], wall);
-  const [eave, verge, thick] = [0.7, 0.55, 0.16];
-  const slope = rise / half;
+  const [half, end, ridge] = [w / 2, l / 2, y + h + rise];
+  const walls = [
+    [x - half, y - 2.5],
+    [x + half, y - 2.5],
+    [x + half, y + h],
+    [x, ridge],
+    [x - half, y + h],
+  ];
+  prism(b, walls, [z - end, z + end], wall);
+  const [eave, verge] = [half + 0.7, end + 0.55];
+  const low = ridge - (rise / half) * eave;
   for (const side of [-1, 1]) {
-    const slab = (at: number) => ({
-      points: [
-        [x, y + h + rise + 0.02, z + at],
-        [x + side * (half + eave), y + h - slope * eave + 0.02, z + at],
-        [x + side * (half + eave), y + h - slope * eave + thick, z + at],
-        [x, y + h + rise + thick + 0.05, z + at],
-      ] as Vec3[],
-    });
-    b.loft([slab(-end - verge), slab(end + verge)], Substance.Roof);
+    const roof = [
+      [x, ridge + 0.02],
+      [x + side * eave, low + 0.02],
+      [x + side * eave, low + 0.16],
+      [x, ridge + 0.21],
+    ];
+    prism(b, roof, [z - verge, z + verge], Substance.Roof);
   }
 }
 
@@ -312,94 +314,80 @@ function house([w, l, h]: Room, rise: number, porch: boolean): WorldMesh {
   gable(b, [w, l, h], rise, [0, 0.5, 0], Substance.Wall);
   if (porch) {
     // A veranda along one side, under a flatter roof.
-    const [near, far] = [w / 2, w / 2 + 2.4];
-    const deck = (z: number) => ({
-      points: [
-        [near, 0.3, z],
-        [far, 0.3, z],
-        [far, 0.45, z],
-        [near, 0.45, z],
-      ] as Vec3[],
-    });
-    b.loft([deck(-l / 2), deck(l / 2)], Substance.Timber);
-    const cover = (z: number) => ({
-      points: [
-        [near + 0.2, 3.02, z],
-        [far + 0.4, 2.45, z],
-        [far + 0.4, 2.57, z],
-        [near + 0.2, 3.16, z],
-      ] as Vec3[],
-    });
-    b.loft([cover(-l / 2 - 0.3), cover(l / 2 + 0.3)], Substance.Roof);
+    const [near, far, end] = [w / 2, w / 2 + 2.4, l / 2];
+    b.box([near, 0.3, -end], [far, 0.45, end], Substance.Timber);
+    const cover = [
+      [near + 0.2, 3.02],
+      [far + 0.4, 2.45],
+      [far + 0.4, 2.57],
+      [near + 0.2, 3.16],
+    ];
+    prism(b, cover, [-end - 0.3, end + 0.3], Substance.Roof);
     for (let i = 0; i < 4; i++) {
-      const z = lerp(-l / 2 + 0.2, l / 2 - 0.2, i / 3);
-      pole(
-        b,
-        [
-          [far, -2, z, 0.08],
-          [far, 2.6, z, 0.08],
-        ],
-        4,
-      );
+      const z = lerp(0.2 - end, end - 0.2, i / 3);
+      pole(b, [
+        [far, -2, z, 0.08],
+        [far, 2.6, z, 0.08],
+      ]);
     }
   }
   return finish(b, { occlusion: (p) => lerp(0.55, 1, p[1] / 2) });
 }
 
+/** Hipped, through levels of height and half the width and length, around a place along z. */
+function hipped(b: MeshBuilder, levels: number[][], at: number, substance: number) {
+  b.loft(
+    levels.map(([y = 0, x = 0, z = 0]) => ({
+      points: [
+        [-x, y, at - z],
+        [x, y, at - z],
+        [x, y, at + z],
+        [-x, y, at + z],
+      ] as Vec3[],
+    })),
+    substance,
+  );
+}
+
 /** Thatched, with a steep hipped roof that hangs low over the walls. */
 function hut(): WorldMesh {
   const b = new MeshBuilder();
-  b.box({ low: [-2.6, -2, -3.4], high: [2.6, 2.2, 3.4] }, Substance.Timber);
-  const eaves = (y: number, x: number, z: number) => ({
-    points: [
-      [-x, y, -z],
-      [x, y, -z],
-      [x, y, z],
-      [-x, y, z],
-    ] as Vec3[],
-  });
-  b.loft([eaves(1.7, 3.5, 4.3), eaves(3.3, 2.1, 3), eaves(5.4, 0.12, 1.5)], Substance.Bark, 0);
+  b.box([-2.6, -2, -3.4], [2.6, 2.2, 3.4], Substance.Timber);
+  const thatch = [
+    [1.7, 3.5, 4.3],
+    [3.3, 2.1, 3],
+    [5.4, 0.12, 1.5],
+  ];
+  hipped(b, thatch, 0, Substance.Bark);
   return finish(b, { occlusion: (p) => lerp(0.45, 1, p[1] / 3) });
 }
 
 function church(): WorldMesh {
   const b = new MeshBuilder();
   gable(b, [9, 20, 5.2], 4.2, [0, 0.5, 0], Substance.Plaster);
-  b.box({ low: [-2.6, -2, -13.2], high: [2.6, 12, -8.4] }, Substance.Plaster);
-  b.box({ low: [-2.9, 12, -13.5], high: [2.9, 12.4, -8.1] }, Substance.Plaster);
-  b.box({ low: [-1.9, 12.4, -12.5], high: [1.9, 15, -9.1] }, Substance.Plaster);
-  const ring = (y: number, r: number) => ({
-    points: [
-      [-r, y, -10.8 - r],
-      [r, y, -10.8 - r],
-      [r, y, -10.8 + r],
-      [-r, y, -10.8 + r],
-    ] as Vec3[],
-  });
-  b.loft([ring(15, 2.15), ring(20.5, 0.05)], Substance.Roof);
-  pole(
-    b,
-    [
-      [0, 20.3, -10.8, 0.06],
-      [0, 22, -10.8, 0.06],
-    ],
-    4,
-  );
-  pole(
-    b,
-    [
-      [-0.5, 21.4, -10.8, 0.06],
-      [0.5, 21.4, -10.8, 0.06],
-    ],
-    4,
-  );
+  b.box([-2.6, -2, -13.2], [2.6, 12, -8.4], Substance.Plaster);
+  b.box([-2.9, 12, -13.5], [2.9, 12.4, -8.1], Substance.Plaster);
+  b.box([-1.9, 12.4, -12.5], [1.9, 15, -9.1], Substance.Plaster);
+  const spire = [
+    [15, 2.15, 2.15],
+    [20.5, 0.05, 0.05],
+  ];
+  hipped(b, spire, -10.8, Substance.Roof);
+  pole(b, [
+    [0, 20.3, -10.8, 0.06],
+    [0, 22, -10.8, 0.06],
+  ]);
+  pole(b, [
+    [-0.5, 21.4, -10.8, 0.06],
+    [0.5, 21.4, -10.8, 0.06],
+  ]);
   return finish(b, { occlusion: (p) => lerp(0.6, 1, p[1] / 3) });
 }
 
 /** Twelve metres of it. */
 function jetty(): WorldMesh {
   const b = new MeshBuilder();
-  b.box({ low: [-1.5, 1.35, -6], high: [1.5, 1.55, 6] }, Substance.Timber);
+  b.box([-1.5, 1.35, -6], [1.5, 1.55, 6], Substance.Timber);
   for (const z of [-4, 0, 4]) {
     for (const x of [-1.4, 1.4])
       pole(
@@ -408,7 +396,6 @@ function jetty(): WorldMesh {
           [x, -4, z, 0.14],
           [x, 2.1, z, 0.14],
         ],
-        5,
         Substance.Bark,
       );
   }
@@ -428,14 +415,10 @@ function lighthouse(): WorldMesh {
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * 2 * Math.PI;
     const [x, z] = [2.8 * Math.cos(a), 2.8 * Math.sin(a)];
-    pole(
-      b,
-      [
-        [x, 19.3, z, 0.04],
-        [x, 20.4, z, 0.04],
-      ],
-      3,
-    );
+    pole(b, [
+      [x, 19.3, z, 0.04],
+      [x, 20.4, z, 0.04],
+    ]);
   }
   b.loft([drum(19.3, 1.4), drum(22, 1.4)], Substance.Lamp);
   b.loft([drum(22, 1.75), drum(22.4, 1.6), drum(23.6, 0.1)], Substance.Paint);
@@ -469,8 +452,8 @@ function dinghy(): WorldMesh {
     [0.4, 1, -0.2, 0.6],
     [2.8, 0.75, -0.1, 0.65],
   ]);
-  b.box({ low: [-0.9, 0.62, -0.4], high: [0.9, 0.72, 0] }, Substance.Timber);
-  b.box({ low: [-0.25, 0.3, 2.7], high: [0.25, 1.1, 3.1] }, Substance.Bark);
+  b.box([-0.9, 0.62, -0.4], [0.9, 0.72, 0], Substance.Timber);
+  b.box([-0.25, 0.3, 2.7], [0.25, 1.1, 3.1], Substance.Bark);
   return finish(b);
 }
 
@@ -482,35 +465,23 @@ function trawler(): WorldMesh {
     [0, 2.3, -0.8, 1.5],
     [5.8, 2, -0.5, 1.6],
   ]);
-  b.box({ low: [-1.3, 1.4, -2.6], high: [1.3, 3.9, 0.4] }, Substance.Plaster);
-  b.box({ low: [-1.6, 3.9, -3], high: [1.6, 4.05, 0.8] }, Substance.Roof);
-  pole(
-    b,
-    [
-      [0, 1.4, 1.2, 0.1],
-      [0, 8.2, 1.2, 0.06],
-    ],
-    5,
-  );
-  pole(
-    b,
-    [
-      [0, 2, 1.3, 0.07],
-      [0, 6.2, 5.4, 0.05],
-    ],
-    4,
-  );
+  b.box([-1.3, 1.4, -2.6], [1.3, 3.9, 0.4], Substance.Plaster);
+  b.box([-1.6, 3.9, -3], [1.6, 4.05, 0.8], Substance.Roof);
+  pole(b, [
+    [0, 1.4, 1.2, 0.1],
+    [0, 8.2, 1.2, 0.06],
+  ]);
+  pole(b, [
+    [0, 2, 1.3, 0.07],
+    [0, 6.2, 5.4, 0.05],
+  ]);
   for (const side of [-1, 1]) {
-    pole(
-      b,
-      [
-        [side * 1.6, 1.6, 0.8, 0.06],
-        [side * 4.4, 7.4, 0.8, 0.04],
-      ],
-      4,
-    );
+    pole(b, [
+      [side * 1.6, 1.6, 0.8, 0.06],
+      [side * 4.4, 7.4, 0.8, 0.04],
+    ]);
   }
-  b.box({ low: [-1, 1.5, 3], high: [1, 2.1, 4.6] }, Substance.Timber);
+  b.box([-1, 1.5, 3], [1, 2.1, 4.6], Substance.Timber);
   return finish(b);
 }
 
@@ -533,7 +504,7 @@ function sail(
     });
   });
   const uv = range(rows + 1).map((r) => range(5).map((c): [number, number] => [c / 4, r / rows]));
-  b.sheet(grid, uv, Substance.Sail);
+  b.sheet(grid, Substance.Sail, uv);
 }
 
 function sloop(sailing: boolean): WorldMesh {
@@ -544,39 +515,23 @@ function sloop(sailing: boolean): WorldMesh {
     [0.5, 1.8, -0.5, 1],
     [5, 1.35, 0, 1.05],
   ]);
-  b.box({ low: [-0.9, 1, -2.4], high: [0.9, 1.5, 1.6] }, Substance.Plaster);
-  pole(
-    b,
-    [
-      [0, 1, -1, 0.09],
-      [0, 15, -0.8, 0.06],
-    ],
-    5,
-  );
-  pole(
-    b,
-    [
-      [0, 2, -1, 0.06],
-      [sailing ? 0.9 : 0, 2, 4.2, 0.06],
-    ],
-    4,
-  );
-  pole(
-    b,
-    [
-      [0, 1.3, -5.9, 0.012],
-      [0, 14.4, -0.9, 0.012],
-    ],
-    3,
-  );
-  pole(
-    b,
-    [
-      [0, 1, 5, 0.012],
-      [0, 15, -0.8, 0.012],
-    ],
-    3,
-  );
+  b.box([-0.9, 1, -2.4], [0.9, 1.5, 1.6], Substance.Plaster);
+  pole(b, [
+    [0, 1, -1, 0.09],
+    [0, 15, -0.8, 0.06],
+  ]);
+  pole(b, [
+    [0, 2, -1, 0.06],
+    [sailing ? 0.9 : 0, 2, 4.2, 0.06],
+  ]);
+  pole(b, [
+    [0, 1.3, -5.9, 0.012],
+    [0, 14.4, -0.9, 0.012],
+  ]);
+  pole(b, [
+    [0, 1, 5, 0.012],
+    [0, 15, -0.8, 0.012],
+  ]);
   if (sailing) {
     sail(
       b,
@@ -612,7 +567,6 @@ function sloop(sailing: boolean): WorldMesh {
         [0, 2.2, -0.8, 0.16],
         [0, 2.2, 4, 0.1],
       ],
-      5,
       Substance.Plaster,
     );
   }
@@ -639,50 +593,31 @@ function freighter(): WorldMesh {
     [10.4, 21.5, 31, 5],
     [13, 22, 28, 5.6],
   ] as const) {
-    b.box({ low: [-x, y, z0], high: [x, y + 2.7, z1] }, Substance.Wall);
-    b.box(
-      { low: [-x - 0.4, y + 2.5, z0 - 0.6], high: [x + 0.4, y + 2.75, z1 + 1.2] },
-      Substance.Plaster,
-    );
+    b.box([-x, y, z0], [x, y + 2.7, z1], Substance.Wall);
+    b.box([-x - 0.4, y + 2.5, z0 - 0.6], [x + 0.4, y + 2.75, z1 + 1.2], Substance.Plaster);
   }
-  b.box({ low: [-1.6, 13, 30.5], high: [1.6, 19, 34] }, Substance.Roof);
+  b.box([-1.6, 13, 30.5], [1.6, 19, 34], Substance.Roof);
   for (const z of [-24, -11, 2, 13]) {
-    b.box({ low: [-4.6, 5, z - 5.2], high: [4.6, 6.7, z + 5.2] }, Substance.Timber);
+    b.box([-4.6, 5, z - 5.2], [4.6, 6.7, z + 5.2], Substance.Timber);
   }
   for (const z of [-17.5, 8]) {
-    pole(
-      b,
-      [
-        [0, 5, z, 0.55],
-        [0, 19, z, 0.35],
-      ],
-      6,
-    );
-    pole(
-      b,
-      [
-        [0, 7, z - 0.5, 0.25],
-        [2.5, 16, z - 11, 0.18],
-      ],
-      4,
-    );
-    pole(
-      b,
-      [
-        [0, 7, z + 0.5, 0.25],
-        [-2.5, 16, z + 11, 0.18],
-      ],
-      4,
-    );
+    pole(b, [
+      [0, 5, z, 0.55],
+      [0, 19, z, 0.35],
+    ]);
+    pole(b, [
+      [0, 7, z - 0.5, 0.25],
+      [2.5, 16, z - 11, 0.18],
+    ]);
+    pole(b, [
+      [0, 7, z + 0.5, 0.25],
+      [-2.5, 16, z + 11, 0.18],
+    ]);
   }
-  pole(
-    b,
-    [
-      [0, 15, 24, 0.2],
-      [0, 24, 24, 0.1],
-    ],
-    5,
-  );
+  pole(b, [
+    [0, 15, 24, 0.2],
+    [0, 24, 24, 0.1],
+  ]);
   return finish(b);
 }
 
@@ -691,7 +626,7 @@ function track(): WorldMesh {
   const b = new MeshBuilder();
   const rows = range(5).map((r) => [-1.4, 1.4].map((x): Vec3 => [x, 0, 7.5 - r * 3.75]));
   const uv = range(5).map((r) => [0, 1].map((u): [number, number] => [u, r / 4]));
-  b.sheet(rows, uv, Substance.Track);
+  b.sheet(rows, Substance.Track, uv);
   return finish(b);
 }
 
@@ -703,7 +638,7 @@ function wake(): WorldMesh {
     return [-1, 1].map((side): Vec3 => [side * (0.25 + 0.4 * (z + 0.6)), 0, z]);
   });
   const uv = range(9).map((r) => [0, 1].map((u): [number, number] => [u, r / 8]));
-  b.sheet(rows, uv, Substance.Foam);
+  b.sheet(rows, Substance.Foam, uv);
   return finish(b);
 }
 
@@ -722,29 +657,21 @@ function tallShip(): WorldMesh {
     ],
     14,
   );
-  b.box({ low: [-1.8, 3.9, 6], high: [1.8, 5.8, 13] }, Substance.Timber);
-  pole(
-    b,
-    [
-      [0, 5.4, -25, 0.28],
-      [0, 10, -39, 0.12],
-    ],
-    5,
-  );
+  b.box([-1.8, 3.9, 6], [1.8, 5.8, 13], Substance.Timber);
+  pole(b, [
+    [0, 5.4, -25, 0.28],
+    [0, 10, -39, 0.12],
+  ]);
   for (const [z, height, crossed] of [
     [-15, 34, 5],
     [0, 38, 5],
     [15, 32, 4],
   ] as const) {
-    pole(
-      b,
-      [
-        [0, 3, z, 0.42],
-        [0, height * 0.6, z + 0.5, 0.3],
-        [0, height, z + 1, 0.12],
-      ],
-      6,
-    );
+    pole(b, [
+      [0, 3, z, 0.42],
+      [0, height * 0.6, z + 0.5, 0.3],
+      [0, height, z + 1, 0.12],
+    ]);
     for (let i = 0; i < crossed; i++) {
       const yard = (level: number) => ({
         y: lerp(7, height - 1.5, (level / crossed) ** 0.92),
@@ -752,14 +679,10 @@ function tallShip(): WorldMesh {
       });
       const [low, high] = [yard(i), yard(i + 1)];
       const at = z - 0.8;
-      pole(
-        b,
-        [
-          [-high.half, high.y, at, 0.14],
-          [high.half, high.y, at, 0.14],
-        ],
-        4,
-      );
+      pole(b, [
+        [-high.half, high.y, at, 0.14],
+        [high.half, high.y, at, 0.14],
+      ]);
       sail(
         b,
         [
@@ -774,14 +697,10 @@ function tallShip(): WorldMesh {
       );
     }
     for (const side of [-1, 1]) {
-      pole(
-        b,
-        [
-          [side * 5, 4, z + 2.5, 0.05],
-          [0, height * 0.62, z + 0.4, 0.05],
-        ],
-        3,
-      );
+      pole(b, [
+        [side * 5, 4, z + 2.5, 0.05],
+        [0, height * 0.62, z + 0.4, 0.05],
+      ]);
     }
   }
   for (const [foot, head] of [
@@ -837,7 +756,7 @@ function bird(half: number, chord: number, fork: number): WorldMesh {
     const uv = [0, 0.2, 0.42, 0.62, 0.82, 1].map((s) =>
       [0, 0.5, 1].map((v): [number, number] => [s, v]),
     );
-    b.sheet(rows, uv, Substance.Feather);
+    b.sheet(rows, Substance.Feather, uv);
   }
   b.loft(ellipsoid([0, 0, 0], [0.1 * half, 0.11 * half, 0.75 * length], 6), Substance.Feather);
   const tail = 0.55 * length;
@@ -854,7 +773,6 @@ function bird(half: number, chord: number, fork: number): WorldMesh {
         [0.13 * half, 0, tail + 0.3 * half],
       ],
     ],
-    range(2).map(() => range(3).map((): [number, number] => [0, 0])),
     Substance.Feather,
   );
   return finish(b);
@@ -880,8 +798,8 @@ function fins(b: MeshBuilder, rows: number[][]) {
       rows.map(([x = 0, y = 0, front = 0, back = 0]) =>
         [front, (front + back) / 2, back].map((z): Vec3 => [side * x, y, z]),
       ),
-      rows.map(() => range(3).map((): [number, number] => [1, 0])),
       Substance.Hide,
+      rows.map(() => range(3).map((): [number, number] => [1, 0])),
     );
   }
 }
@@ -960,8 +878,8 @@ function dolphin(): WorldMesh {
         [0, 0.45, 0.33],
       ],
     ],
-    range(3).map(() => range(3).map((): [number, number] => [1, 0])),
     Substance.Hide,
+    range(3).map(() => range(3).map((): [number, number] => [1, 0])),
   );
   fins(b, [
     [0.15, -0.12, -0.6, -0.4],
@@ -981,7 +899,6 @@ function shade(): WorldMesh {
   const side = [-1, 1];
   b.sheet(
     side.map((z) => side.map((x): Vec3 => [0.8 * x, 0, 0.8 * z])),
-    side.map(() => side.map((): [number, number] => [0, 0])),
     Substance.Shade,
   );
   return finish(b);

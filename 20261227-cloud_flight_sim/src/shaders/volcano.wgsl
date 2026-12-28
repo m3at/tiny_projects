@@ -96,7 +96,7 @@ fn plume(i: i32) -> Plume {
 fn nearestOnPlume(dir: vec3f, p: Plume) -> vec3f {
   let b = dot(dir, p.axis);
   let along = (b * dot(dir, p.foot) - dot(p.axis, p.foot)) / max(dot(p.axis, p.axis) - b * b, 1e-3);
-  return p.foot + p.axis * clamp(along, 0.0, 1.0);
+  return p.foot + p.axis * saturate(along);
 }
 
 /// Whether a ray, or any within `spread` metres of it per metre, may pass through a plume.
@@ -156,7 +156,7 @@ fn ashShadow(p: vec3f) -> f32 {
   let a = s + ASH_RISE;
   if (s < -900.0 || s > ASH_LENGTH) { return 1.0; }
   let size = ashSize(a);
-  let aside = (dot(o, vec2f(-wind.y, wind.x)) - ashSway(a)) / size.y;
+  let aside = (dot(o, turned(wind)) - ashSway(a)) / size.y;
   let thick = 1.4 * size.x * max(1.0 - aside * aside, 0.0) * smoothstep(-900.0, 600.0, s) * falloff(0.5 * ASH_LENGTH, ASH_LENGTH, s);
   return exp(-ashExtinction(a) * thick * length(light));
 }

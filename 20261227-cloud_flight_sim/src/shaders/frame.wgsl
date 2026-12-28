@@ -50,13 +50,12 @@ struct Frame {
   // The same in kilometres and unwrapped, for cirrus, whose rotated fibres do not tile.
   cirrusCamera: vec2f,
   // Wind displacement since last frame.
-  cloudMotion: vec2f,
+  cloudMotion: vec3f,
   // Camera xz, wrapped to WORLD_WRAP; used for ocean and terrain lookups.
   worldCamera: vec2f,
   size: vec2f,
   jitter: vec2f,
   cloudSize: vec2f,
-  cloudJitter: vec2f,
   // Centre of the smooth cloud over the nearest high island, relative to the camera, and its radius.
   cap: vec4f,
   // Velocity of the clouds in m/s.
@@ -80,11 +79,15 @@ struct Frame {
   channels: array<vec4f, 3>,
 }
 
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var linearClamp: sampler;
-@group(0) @binding(2) var linearRepeat: sampler;
+var<uniform> frame: Frame;
+var linearClamp: sampler;
+var linearRepeat: sampler;
+// What is on the screen before anything flies in front of it.
+var surfaceDistance: texture_2d<f32>;
+var resolvedClouds: texture_2d<f32>;
+var resolvedDistance: texture_2d<f32>;
 
-const PI = 3.14159265359;
+const PI = 3.1415927;
 // Distance in metres of the near plane of everything that is drawn as triangles.
 const NEAR = 0.3;
 const EARTH_RADIUS = 6360000.0;
@@ -126,11 +129,17 @@ fn altitudeAt(p: vec3f) -> f32 {
   return frame.altitude + p.y + dot(p.xz, p.xz) / (2.0 * EARTH_RADIUS);
 }
 
+// Whether rare things may be in view, which slow down every pixel. Mostly replaced with `false`.
+const EVERYTHING = true;
+
+/// How present the great storm is, from 0 to 1.
+fn tempestPresence() -> f32 { return select(0.0, frame.tempest.w, EVERYTHING); }
+
 /// How much of the sky the great storm hides from a camera-relative point below its anvil.
 fn tempestGloom(p: vec3f) -> f32 {
-  if (frame.tempest.w == 0.0) { return 0.0; }
+  if (tempestPresence() == 0.0) { return 0.0; }
   let radius = length(p.xz - frame.tempest.xy);
-  return frame.tempest.w * smoothstep(4800.0, 7500.0, radius) * falloff(32000.0, 62000.0, radius) * falloff(8000.0, 12000.0, frame.altitude + p.y);
+  return tempestPresence() * smoothstep(4800.0, 7500.0, radius) * falloff(32000.0, 62000.0, radius) * falloff(8000.0, 12000.0, frame.altitude + p.y);
 }
 
 // Radians per second; mirrored in render/tempest.ts.
@@ -139,7 +148,7 @@ const TEMPEST_SPIN = -0.0035;
 /// How far cloud at a camera-relative point has moved since the last frame, with the wind or around the
 /// great storm.
 fn cloudDrift(p: vec3f) -> vec3f {
-  let drift = vec3f(frame.cloudMotion.x, 0.0, frame.cloudMotion.y);
+  let drift = frame.cloudMotion;
   let o = p.xz - frame.tempest.xy;
   if (dot(o, o) > sq(50000.0)) { return drift; }
   return drift + vec3f(-o.y, 0.0, o.x) * TEMPEST_SPIN * frame.dt;
@@ -147,9 +156,9 @@ fn cloudDrift(p: vec3f) -> vec3f {
 
 /// How hard the great storm blows over the sea, 0 to 1.
 fn tempestWind(p: vec3f) -> f32 {
-  if (frame.tempest.w == 0.0) { return 0.0; }
+  if (tempestPresence() == 0.0) { return 0.0; }
   let radius = length(p.xz - frame.tempest.xy);
-  return frame.tempest.w * falloff(24000.0, 48000.0, radius) * mix(0.3, 1.0, smoothstep(4000.0, 6500.0, radius));
+  return tempestPresence() * falloff(24000.0, 48000.0, radius) * mix(0.3, 1.0, smoothstep(4000.0, 6500.0, radius));
 }
 
 /// What the great storm leaves of the light from all around: little, and less of the red, which so much
@@ -161,7 +170,7 @@ fn belowTempest(gloom: f32) -> vec3f { return mix(vec3f(1.0), vec3f(0.18, 0.23, 
 
 /// How much of what the sea mirrors from direction `dir` at `p` is cloud of the great storm.
 fn tempestAbove(p: vec3f, dir: vec3f) -> f32 {
-  if (frame.tempest.w == 0.0) { return 0.0; }
+  if (tempestPresence() == 0.0) { return 0.0; }
   let o = p.xz - frame.tempest.xy;
   let slope = dir.xz / max(dir.y, 0.02);
   // The anvil, and the base.
@@ -178,7 +187,7 @@ fn tempestAbove(p: vec3f, dir: vec3f) -> f32 {
     let height = dir.y * (-b - sqrt(disc)) / a;
     hidden = max(hidden, smoothstep(0.0, a * sq(16000.0), disc) * smoothstep(0.02, 0.08, dir.y) * falloff(9000.0, 12000.0, height));
   }
-  return frame.tempest.w * hidden;
+  return tempestPresence() * hidden;
 }
 
 /// Brightness of lightning within the great storm at a camera-relative point, by way of the cloud and of
@@ -191,7 +200,7 @@ fn stormGlow(p: vec3f) -> f32 {
     // Around a point, or along the whole channel where there is one.
     let way = p - glow.xyz;
     let channel = frame.channels[i].xyz;
-    let r = length(way - channel * clamp(dot(way, channel) / max(dot(channel, channel), 1.0), 0.0, 1.0));
+    let r = length(way - channel * saturate(dot(way, channel) / max(dot(channel, channel), 1.0)));
     sum += glow.w * (exp(-r / 2200.0) / (1.0 + sq(r / 800.0)) + mix(0.003, 0.012, frame.night) / (1.0 + sq(r / 7000.0)));
   }
   return sum * mix(90.0, 1.6, frame.night);
@@ -211,6 +220,23 @@ fn intersectShell(dir: vec3f, height: f32) -> vec2f {
   return vec2f(min(t0, t1), max(t0, t1));
 }
 
+/// Where the screen shows a camera-relative point.
+fn screenUv(p: vec3f) -> vec2f {
+  let clip = project(p);
+  return saturate(vec2f(clip.x, -clip.y) / clip.w * 0.5 + 0.5);
+}
+
+fn texelAt(uv: vec2f) -> vec2u { return vec2u(clamp(uv, vec2f(0.0), vec2f(0.9999)) * frame.size); }
+
+/// Distance to the land or water at a pixel.
+fn surfaceAt(uv: vec2f) -> f32 { return textureLoad(surfaceDistance, texelAt(uv), 0).r; }
+
+/// The light and transmittance of the clouds that are nearer than `range`.
+fn cloudsBefore(uv: vec2f, range: f32) -> vec4f {
+  let hidden = smoothstep(0.93, 1.07, range / textureLoad(resolvedDistance, texelAt(uv), 0).r);
+  return mix(vec4f(0.0, 0.0, 0.0, 1.0), textureLoad(resolvedClouds, texelAt(uv), 0), hidden);
+}
+
 /// Interleaved gradient noise. Its values at a pixel spread evenly over a few frames in a row, and also
 /// over every 16th frame, as the jitter gives most weight to one of its 16 phases there.
 fn dither(pixel: vec2f, index: u32) -> f32 {
@@ -223,6 +249,9 @@ fn luminance(c: vec3f) -> f32 {
 }
 
 fn sq(x: f32) -> f32 { return x * x; }
+
+/// A quarter turn from x towards y.
+fn turned(v: vec2f) -> vec2f { return vec2f(-v.y, v.x); }
 
 /// Schlick's rise of what a surface mirrors towards grazing angles, from a cosine that rounding may take above 1.
 fn schlick(cosine: f32) -> f32 {

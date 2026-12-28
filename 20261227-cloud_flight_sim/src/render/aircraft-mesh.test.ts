@@ -6,13 +6,17 @@ import * as vec3 from '../linear/vec3.ts';
 import { buildJet } from './aircraft-jet.ts';
 import { deflect, interpolate, VERTEX_FLOATS } from './aircraft-mesh.ts';
 import { buildPropeller } from './aircraft-propeller.ts';
+import { buildScooper } from './aircraft-scooper.ts';
+import { buildSeaplane } from './aircraft-seaplane.ts';
 
-const shader = readFileSync(new URL('../shaders/aircraft.wgsl', import.meta.url), 'utf8');
+const shader = readFileSync(new URL('../shaders/airframe.wgsl', import.meta.url), 'utf8');
 const capacity = (field: string) =>
   Number(shader.match(new RegExp(`${field}: array<\\w+, (\\d+)>`))?.[1]);
 
 describe.each([
   ['propeller', buildPropeller()],
+  ['seaplane', buildSeaplane()],
+  ['scooper', buildScooper()],
   ['jet', buildJet()],
 ])('%s aircraft', (_, mesh) => {
   const vertex = (i: number) =>
@@ -61,7 +65,14 @@ describe.each([
     const motion = (controls: { pitch?: number; roll?: number; yaw?: number }) =>
       mesh.hinges.map((hinge) => {
         const edge = vec3.add(hinge.pivot, [0, 0, 0.5]);
-        const matrix = deflect(hinge, { pitch: 0, roll: 0, yaw: 0, ...controls });
+        const matrix = deflect(hinge, {
+          pitch: 0,
+          roll: 0,
+          yaw: 0,
+          doors: 0,
+          probes: 0,
+          ...controls,
+        });
         const [x = 0, y = 0] = vec3.subtract(affine.transform(matrix, edge), edge);
         return { side: Math.sign(hinge.pivot[0]), x, y };
       });

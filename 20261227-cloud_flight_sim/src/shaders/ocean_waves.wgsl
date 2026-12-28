@@ -1,12 +1,12 @@
 // Ocean surface as three cascades of an inverse FFT over a JONSWAP-like directional spectrum.
 
-@group(0) @binding(50) var<storage, read_write> spectrum: array<vec4f>;
-@group(0) @binding(51) var<storage, read_write> field: array<vec4f>;
-@group(0) @binding(52) var wavesOut: texture_storage_2d_array<rgba16float, write>;
-@group(0) @binding(53) var wavesMip: texture_2d_array<f32>;
+var<storage, read_write> spectrum: array<vec4f>;
+var<storage, read_write> field: array<vec4f>;
+var wavesOut: texture_storage_2d_array<rgba16float, write>;
+var wavesMip: texture_2d_array<f32>;
 // How far apart in `field` the values along a line are, and how far lines are.
-@group(0) @binding(56) var<uniform> strides: vec2u;
-@group(0) @binding(54) var<storage, read_write> waveInfoOut: array<f32, 32>;
+var<uniform> strides: vec2u;
+var<storage, read_write> waveInfoOut: array<f32, 32>;
 
 const N = 256u;
 const G = 9.81;
@@ -22,7 +22,7 @@ fn hashGaussian(id: vec3u) -> vec4f {
 /// Omnidirectional JONSWAP height spectrum as a density over the 2D wave vector.
 fn waveSpectrum(k: f32) -> f32 {
   let omega = sqrt(G * k);
-  let fetch = 300000.0;
+  let fetch = 100000.0;
   let u = frame.windSpeed;
   let peak = 22.0 * pow(G * G / (u * fetch), 1.0 / 3.0);
   let alpha = 0.076 * pow(u * u / (fetch * G), 0.22);
@@ -88,8 +88,8 @@ fn evolve(@builtin(global_invocation_id) id: vec3u) {
   let h0 = spectrum[i];
   let h = complexMul(h0.xy, e) + complexMul(h0.zw, vec2f(e.x, -e.y));
   // Pack two real signals per complex transform: slopes, then height and horizontal compression.
-  let ih = vec2f(-h.y, h.x);
-  let slopes = ih * k.x + vec2f(-ih.y, ih.x) * k.y;
+  let ih = turned(h);
+  let slopes = ih * k.x + turned(ih) * k.y;
   let height = h + ih * kl;
   field[i] = vec4f(slopes, height);
 }

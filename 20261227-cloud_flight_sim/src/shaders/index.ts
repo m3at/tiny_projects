@@ -1,19 +1,7 @@
-import { DIALS, LAMPS } from '../cockpit/trainer.ts';
-import { BOLT_SEGMENTS, MAX_SHAFTS } from '../render/storm.ts';
-import { SPOUTS } from '../render/tempest.ts';
-import {
-  SPRAY,
-  TRAIL_PIECES,
-  TRAIL_POINTS,
-  TRAIL_STRIDE,
-  WAKE,
-  WAKE_LIFE,
-  WAKE_REACH,
-  WASH_ALTITUDE,
-} from '../render/trail.ts';
-import { Substance } from '../render/world-mesh.ts';
+import { PANELS, type PanelName } from '../cockpit/panels.ts';
 import adapt from './adapt.wgsl?raw';
 import aircraft from './aircraft.wgsl?raw';
+import airframe from './airframe.wgsl?raw';
 import ambient from './ambient.wgsl?raw';
 import approach from './approach.wgsl?raw';
 import arches from './arches.wgsl?raw';
@@ -32,6 +20,7 @@ import cloudResolve from './cloud_resolve.wgsl?raw';
 import cloudWake from './cloud_wake.wgsl?raw';
 import clouds from './clouds.wgsl?raw';
 import cockpit from './cockpit.wgsl?raw';
+import { constants } from './constants.ts';
 import contrails from './contrails.wgsl?raw';
 import downpour from './downpour.wgsl?raw';
 import frame from './frame.wgsl?raw';
@@ -44,11 +33,18 @@ import islands from './islands.wgsl?raw';
 import lamps from './lamps.wgsl?raw';
 import land from './land.wgsl?raw';
 import landTiles from './land_tiles.wgsl?raw';
+import livery from './livery.wgsl?raw';
+import liveryScooper from './livery_scooper.wgsl?raw';
+import liverySeaplane from './livery_seaplane.wgsl?raw';
 import nightSky from './night_sky.wgsl?raw';
 import noise from './noise.wgsl?raw';
+import nothingAbove from './nothing_above.wgsl?raw';
 import ocean from './ocean.wgsl?raw';
 import oceanWaves from './ocean_waves.wgsl?raw';
 import panel from './panel.wgsl?raw';
+import panelPropeller from './panel_propeller.wgsl?raw';
+import panelScooper from './panel_scooper.wgsl?raw';
+import panelSeaplane from './panel_seaplane.wgsl?raw';
 import phenomena from './phenomena.wgsl?raw';
 import post from './post.wgsl?raw';
 import probe from './probe.wgsl?raw';
@@ -56,6 +52,8 @@ import rareSky from './rare_sky.wgsl?raw';
 import reflections from './reflections.wgsl?raw';
 import scatter from './scatter.wgsl?raw';
 import scattering from './scattering.wgsl?raw';
+import sea from './sea.wgsl?raw';
+import splash from './splash.wgsl?raw';
 import spray from './spray.wgsl?raw';
 import surf from './surf.wgsl?raw';
 import surface from './surface.wgsl?raw';
@@ -72,65 +70,39 @@ import waterspouts from './waterspouts.wgsl?raw';
 import weather from './weather.wgsl?raw';
 import world from './world.wgsl?raw';
 
-/** Tile sizes of the ocean cascades in metres; mutually irregular so repeats never line up. */
-export const WAVE_LENGTHS = [1270, 211, 37] as const;
-const waveConstants = `const WAVE_LENGTHS = array(${WAVE_LENGTHS.map((l) => l.toFixed(1)).join(', ')});`;
+const panelTrims: Record<PanelName, string> = {
+  propeller: panelPropeller,
+  seaplane: panelSeaplane,
+  scooper: panelScooper,
+};
+const panelConstants = (name: PanelName) => {
+  const { dials, lamps } = PANELS[name];
+  const circles = dials.map(({ at, radius }) => `vec3f(${at.join(', ')}, ${radius})`);
+  return [
+    `const DIAL_COUNT = ${dials.length};`,
+    `const DIALS = array(${circles.join(', ')});`,
+    `const LAMP_COUNT = ${lamps.length};`,
+    `const LAMPS = array(${lamps.map(({ at }) => `vec2f(${at.join(', ')})`).join(', ')});`,
+  ].join('\n');
+};
 
-const trailShader = [
-  `const TRAIL_POINTS = ${TRAIL_POINTS}u;`,
-  `const TRAIL_PIECES = ${TRAIL_PIECES}u;`,
-  `const TRAIL_STRIDE = ${TRAIL_STRIDE.toFixed(1)};`,
-  `const WASH_ALTITUDE = ${WASH_ALTITUDE.toFixed(1)};`,
-  trail,
-  lamps,
-].join('\n');
+const program = (...chunks: string[]) => [constants, ...chunks].join('\n');
 
-const sprayConstants = [
-  `const SPRAY_SECONDS = ${SPRAY.seconds.toFixed(1)};`,
-  `const SPRAY_SPACING = ${SPRAY.spacing.toFixed(1)};`,
-  `const SPRAY_PUFFS = ${SPRAY.puffs}u;`,
-].join('\n');
-
-const phenomenaShader = `const MAX_SHAFTS = ${MAX_SHAFTS}u;
-const BOLT_SEGMENTS = ${BOLT_SEGMENTS}u;
-const MAX_SPOUTS = ${SPOUTS.length}u;
-${phenomena}
-${waterspouts}
-${downpour}`;
-
-const cloudWakeShader = [
-  `const WAKE_POINTS = ${WAKE.points}u;`,
-  `const WAKE_RUNS = ${WAKE.runs}u;`,
-  `const WAKE_RUN = ${WAKE.run}u;`,
-  `const WAKE_LIFE = ${WAKE_LIFE.toFixed(1)};`,
-  `const WAKE_REACH = ${WAKE_REACH.toFixed(1)};`,
-  cloudWake,
-].join('\n');
-
-const dials = Object.values(DIALS).map(({ at, radius }) => `vec3f(${at.join(', ')}, ${radius})`);
-const panelConstants = [
-  `const DIAL_COUNT = ${dials.length};`,
-  `const DIALS = array(${dials.join(', ')});`,
-  `const LAMPS = array(${LAMPS.map(({ at }) => `vec2f(${at.join(', ')})`).join(', ')});`,
-].join('\n');
-
-const program = (...chunks: string[]) => chunks.join('\n');
+const trailShader = [trail, lamps].join('\n');
+const phenomenaShader = [phenomena, waterspouts, downpour].join('\n');
 
 /** Complete WGSL modules. `network` is the generated scattering network (see model/network.ts). */
 export const frameShader = frame;
 export const hudShader = program(cockpit, hud);
-export const panelShader = program(cockpit, panelConstants, panel);
-const noiseShader = noise.concat('\n', '@group(0) @binding(2) var linearRepeat: sampler;');
-export const landTilesShader = program(noiseShader, landTiles);
-const nothingAbove = 'fn depthsAbove(c: vec3f) -> vec3f { return vec3f(0.0); }';
-const volumeOut = '@group(0) @binding(14) var volumeOut: texture_storage_3d<rgba16float, write>;';
+export const panelShader = (name: PanelName) =>
+  program(cockpit, panelConstants(name), panel, panelTrims[name]);
+export const landTilesShader = program(frame, noise, landTiles);
 /** All that fills volumes, except for those of the great storm. */
 export const volumesShader = program(
   frame,
   ambient,
   clouds,
   atmosphere,
-  volumeOut,
   atmosphereLuts,
   noise,
   brick,
@@ -146,7 +118,6 @@ export const tempestVolumesShader = program(
   frame,
   clouds,
   tempest,
-  volumeOut,
   hash,
   tempestBake,
   brick,
@@ -155,16 +126,24 @@ export const tempestVolumesShader = program(
 );
 const archipelago = program(frame, terrain, brick, hash, arches, islands, volcano, terrainGenerate);
 /** What works on layers of textures. */
-export const layersShader = program(archipelago, waveConstants, oceanWaves, noise, landTiles);
+export const layersShader = program(archipelago, oceanWaves, noise, landTiles);
 export const terrainGenerateShader = archipelago;
 export const approachShader = program(frame, terrain, volcano, approach);
-export const probeShader = program(frame, clouds, terrain, arches, probe);
-export const cloudBoundsShader = program(frame, clouds, trailShader, cloudWakeShader, cloudBounds);
+export const probeShader = program(frame, clouds, terrain, arches, sea, probe);
+export const cloudBoundsShader = program(frame, clouds, trailShader, cloudWake, cloudBounds);
 export const cloudCoverShader = program(frame, clouds, cloudCover);
 export const cloudResolveShader = program(frame, clouds, cloudResolve);
 export const adaptShader = program(frame, adapt);
 export const weatherShader = program(frame, ambient, atmosphere, clouds, phenomenaShader, weather);
-export const postShader = program(frame, ambient, atmosphere, clouds, phenomenaShader, post);
+export const postShader = program(
+  frame,
+  ambient,
+  atmosphere,
+  clouds,
+  airframe,
+  phenomenaShader,
+  post,
+);
 export const canopyShader = program(postShader, canopy);
 
 export const aircraftShader = program(
@@ -176,6 +155,11 @@ export const aircraftShader = program(
   arches,
   land,
   trailShader,
+  livery,
+  liverySeaplane,
+  liveryScooper,
+  airframe,
+  sea,
   aircraft,
 );
 export const reflectionsShader = program(frame, ambient, atmosphere, clouds, reflections);
@@ -189,9 +173,26 @@ export const sprayShader = program(
   terrain,
   arches,
   trailShader,
+  airframe,
   wake,
-  sprayConstants,
   spray,
+);
+
+/** The first instances are clots off the hull, then come lumps of a load of water. */
+export const SPLASH = { clots: 900, lumps: 2600 } as const;
+const splashConstants = `const CLOTS = ${SPLASH.clots}u;
+const LUMPS = ${SPLASH.lumps}u;`;
+export const splashShader = program(
+  frame,
+  ambient,
+  atmosphere,
+  clouds,
+  terrain,
+  trailShader,
+  airframe,
+  spray,
+  splashConstants,
+  splash,
 );
 
 /** Trees, and whatever else stands on the ground. */
@@ -205,34 +206,26 @@ export const scatterShader = program(
   instance,
   scatter,
 );
-export const worldShader = program(
-  ...Object.entries(Substance).map(([name, id]) => `const ${name.toUpperCase()} = ${id}u;`),
-  frame,
-  ambient,
-  atmosphere,
-  clouds,
-  terrain,
-  instance,
-  world,
-);
+export const worldShader = program(frame, ambient, atmosphere, clouds, terrain, instance, world);
 
-export const glowShader = program(worldShader, waveConstants, ocean, glow);
+export const glowShader = program(worldShader, sea, ocean, glow);
 
 /** Everything needed to evaluate light scattering inside the clouds. */
 export const scatteringShader = (network: string) =>
   program(frame, ambient, atmosphere, clouds, network, scattering);
 export const cloudMarchShader = (network: string) =>
-  program(scatteringShader(network), trailShader, cloudWakeShader, cloudBounds, cloudMarch);
+  program(scatteringShader(network), trailShader, cloudWake, cloudBounds, cloudMarch);
 export const ashShader = program(frame, ambient, atmosphere, clouds, volcano, ash);
 export const tempestMarchShader = program(scatteringShader(''), tempest, tempestMarch);
 export const surfaceShader = (network: string) =>
   program(
     scatteringShader(network),
-    waveConstants,
+    sea,
     terrain,
     arches,
     volcano,
     trailShader,
+    airframe,
     surf,
     wake,
     nightSky,
@@ -249,8 +242,9 @@ export const surfaceShader = (network: string) =>
  * `surfaceShader` while there is no great storm, for where neither arches nor lava show (regions.ts), as what
  * is rare slows down every pixel.
  */
+export const closeSurfaceShader = (network: string) =>
+  surfaceShader(network).replace(/(EVERYTHING ?= ?)true/, '$1false');
+
+/** The same for a camera that is too high up to see the fine detail of the sea. */
 export const plainSurfaceShader = (network: string) =>
-  surfaceShader(network)
-    .replaceAll('frame.tempest.w', 'NEVER')
-    .replace(/(EVERYTHING ?= ?)true/, '$1false')
-    .concat('\nconst NEVER: f32 = 0.0;');
+  closeSurfaceShader(network).replace(/(CLOSE ?= ?)true/, '$1false');

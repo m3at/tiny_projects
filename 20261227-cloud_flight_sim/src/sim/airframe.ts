@@ -1,7 +1,9 @@
 import type { Surface } from './aerodynamics.ts';
+import { boat, type Hull } from './hull.ts';
 
 /** What sets one aircraft apart from another. SI units. */
 export type Airframe = {
+  /** With empty tanks. */
   mass: number;
   /** Moments of inertia about the pitch, yaw and roll axes. */
   inertia: [pitch: number, yaw: number, roll: number];
@@ -14,18 +16,28 @@ export type Airframe = {
   dragArea: { body: number; brake: number; wave: number };
   /** Thrust in newtons at sea level for engine power in [0, 1] and speed. */
   thrust: (power: number, speed: number) => number;
-  /** Area of the propeller's disc, 0 without one. */
+  /** How fast the engine follows the throttle, per second. */
+  spool: number;
+  /** Height at which the thrust acts. */
+  thrustLine: number;
+  /** Area of all propeller discs, 0 without any. */
   disc: number;
   /** Torque per newton of thrust from fully turned nozzles, in metres. */
   vectoring: number;
   /** Thrust in newtons at sea level that the afterburner adds, 0 without one. */
   afterburner: number;
+  /** Sharpness with which the control laws answer: 1 for a light aircraft, less for a heavy one. */
+  response: number;
   /** Computers fly it even without assist, as they do in modern fighters. */
   flyByWire: boolean;
   /** What the control laws allow: load factors in g, angle of attack, sideslip and roll in rad/s. */
   limits: { push: number; pull: number; alpha: number; slip: number; roll: number };
   /** Power that the engine starts at, and the speed it gives. */
   cruise: { power: number; speed: number };
+  /** Kilograms of water that the tanks hold, 0 without any. */
+  tank: number;
+  /** What it floats on, if it can. */
+  hull?: Hull;
 };
 
 export type Wing = {
@@ -44,6 +56,8 @@ export type Wing = {
   /** Reduction of the angle at the tips, which keeps them flying when the root stalls. */
   washout: number;
   stall: number;
+  /** What the flaps add to the angle of attack in slow flight. */
+  flaps?: number;
   /** Change in angle of attack at full aileron, and the share of the half span where it starts. */
   aileron: { effect: number; start: number };
   inSlipstream?: number;
@@ -175,12 +189,16 @@ const propeller: Airframe = {
   dragSkin: 0.007,
   dragArea: { body: 0.12, brake: 1.1, wave: 0 },
   thrust: propellerThrust(1_900_000, 21_000),
+  spool: 2.5,
+  thrustLine: 0,
   disc: 3.9,
   vectoring: 0,
   afterburner: 0,
+  response: 1,
   flyByWire: false,
   limits: { push: -6, pull: 14, alpha: 0.285, slip: 0.4, roll: 3.14 },
   cruise: { power: 0.5, speed: 155 },
+  tank: 0,
 };
 
 const jetWing: Wing = {
@@ -222,12 +240,161 @@ const jet: Airframe = {
   dragArea: { body: 0.3, brake: 1.9, wave: 0.95 },
   thrust: (power) => 95_000 * power ** 1.5,
   afterburner: 285_000,
+  spool: 2.5,
+  thrustLine: 0,
   disc: 0,
   vectoring: 2.2,
+  response: 1,
   flyByWire: true,
   limits: { push: -6, pull: 21.5, alpha: 0.47, slip: 0.3, roll: 3.5 },
   cruise: { power: 0.55, speed: 280 },
+  tank: 0,
 };
 
-export const AIRFRAMES = { propeller, jet } as const;
+const seaplaneWing: Wing = {
+  area: 21,
+  span: 10.6,
+  root: 0.6,
+  height: 0.3,
+  back: -0.05,
+  taper: 0.7,
+  sweep: 0,
+  dihedral: 0.03,
+  incidence: 0.02,
+  washout: 0.02,
+  stall: 0.55,
+  flaps: 0.1,
+  aileron: { effect: 0.14, start: 0.4 },
+};
+
+/** A light amphibian with a large wing and an electric motor: it turns on the spot and hardly ever stalls. */
+const seaplane: Airframe = {
+  mass: 700,
+  inertia: [1400, 2100, 900],
+  wing: seaplaneWing,
+  surfaces: [
+    ...strips(seaplaneWing),
+    ...tailplane({
+      at: [0.85, 0.86, 3.35],
+      area: 1.7,
+      chord: 0.95,
+      aspect: 4,
+      stall: 0.6,
+      effect: 0.5,
+      inSlipstream: 0.3,
+    }),
+    fin({
+      at: [0, 0.45, 3.4],
+      area: 1.5,
+      chord: 1,
+      aspect: 2,
+      stall: 0.5,
+      effect: 0.4,
+      inSlipstream: 0.6,
+    }),
+    flank(6, -0.4),
+  ],
+  dragSkin: 0.007,
+  dragArea: { body: 0.2, brake: 0.9, wave: 0 },
+  thrust: propellerThrust(330_000, 5600),
+  spool: 9,
+  thrustLine: 0.4,
+  disc: 2.4,
+  vectoring: 0,
+  afterburner: 0,
+  response: 1,
+  flyByWire: false,
+  limits: { push: -4, pull: 8, alpha: 0.35, slip: 0.4, roll: 2.6 },
+  cruise: { power: 0.4, speed: 75 },
+  tank: 0,
+  hull: boat({
+    keel: -1,
+    waterline: -0.62,
+    bow: -2.9,
+    step: 0.25,
+    stern: 2.6,
+    beam: 1.25,
+    floats: [
+      { at: [1, -0.74, -0.3], area: 0.8 },
+      // The tips of the wings.
+      { at: [5, 0.45, 0], area: 0.5 },
+    ],
+    landing: 40,
+  }),
+};
+
+const scooperWing: Wing = {
+  area: 100,
+  span: 28.6,
+  root: 1.3,
+  height: 1.38,
+  back: -0.24,
+  taper: 0.9,
+  sweep: 0,
+  dihedral: 0,
+  incidence: 0.03,
+  washout: 0.02,
+  stall: 0.46,
+  flaps: 0.13,
+  aileron: { effect: 0.3, start: 0.5 },
+  inSlipstream: 0.5,
+};
+
+/** A flying boat with two turboprops that weighs half as much again with full tanks. */
+const scooper: Airframe = {
+  mass: 12_900,
+  inertia: [260_000, 430_000, 200_000],
+  wing: scooperWing,
+  surfaces: [
+    ...strips(scooperWing),
+    ...tailplane({
+      at: [2.8, 3.4, 9.6],
+      area: 14,
+      chord: 2.3,
+      aspect: 4.5,
+      stall: 0.45,
+      effect: 0.42,
+      inSlipstream: 0.4,
+    }),
+    fin({
+      at: [0, 3.8, 9.8],
+      area: 24,
+      chord: 3,
+      aspect: 2,
+      stall: 0.5,
+      effect: 0.35,
+      inSlipstream: 0.4,
+    }),
+    flank(45, -0.8),
+  ],
+  dragSkin: 0.008,
+  dragArea: { body: 1.4, brake: 11, wave: 0 },
+  thrust: propellerThrust(3_800_000, 75_000),
+  spool: 1.6,
+  thrustLine: 1.5,
+  disc: 24.6,
+  vectoring: 0,
+  afterburner: 0,
+  response: 0.45,
+  flyByWire: false,
+  limits: { push: -1, pull: 3.4, alpha: 0.34, slip: 0.2, roll: 0.75 },
+  cruise: { power: 0.52, speed: 95 },
+  tank: 6100,
+  hull: boat({
+    keel: -2.2,
+    waterline: -1.25,
+    bow: -7.85,
+    step: 0.6,
+    stern: 11.6,
+    beam: 2.64,
+    floats: [{ at: [13.07, -0.72, 0.1], area: 1.2 }],
+    landing: 60,
+  }),
+};
+
+export const AIRFRAMES = { propeller, seaplane, scooper, jet } as const satisfies Record<
+  string,
+  Airframe
+>;
 export type AircraftModel = keyof typeof AIRFRAMES;
+export const MODELS = Object.keys(AIRFRAMES) as AircraftModel[];

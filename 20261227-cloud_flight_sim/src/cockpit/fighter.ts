@@ -11,8 +11,8 @@ export function drawFighter(pen: Pen, readings: Readings) {
   pen.path([[-0.045, 0], [-0.02, 0], [-0.01, -0.016], [0, 0], [0.01, -0.016], [0.02, 0], [0.045, 0]]); // biome-ignore format: one symbol
 
   drawHeading(pen, readings.heading, [0, 0.49]);
-  drawTape(pen, readings.speed, [-0.47, 0], -1, { step: 20, label: 100, span: 240 });
-  drawTape(pen, readings.altitude, [0.47, 0], 1, { step: 20, label: 100, span: 240 });
+  drawTape(pen, readings.speed, [-0.47, 0], -1);
+  drawTape(pen, readings.altitude, [0.47, 0], 1);
   drawBank(pen, readings.bank);
 
   const small = { size: 0.03 };
@@ -108,22 +108,17 @@ function drawHeading(pen: Pen, heading: number, [x, y]: Spot) {
 }
 
 /** A moving scale whose present value stands in a box. `side` is where its numbers are. */
-function drawTape(
-  pen: Pen,
-  value: number,
-  [x, y]: Spot,
-  side: 1 | -1,
-  { step, label, span }: { step: number; label: number; span: number },
-) {
+function drawTape(pen: Pen, value: number, [x, y]: Spot, side: 1 | -1) {
+  const span = 240;
   const half = 0.24;
   const align = side < 0 ? 'right' : 'left';
-  for (let mark = Math.ceil((value - span) / step) * step; mark <= value + span; mark += step) {
+  for (let mark = Math.ceil((value - span) / 20) * 20; mark <= value + span; mark += 20) {
     if (mark < 0) continue;
     const offset = ((mark - value) / span) * half;
     const brightness = Math.min((half - Math.abs(offset)) * 14, 1);
     // Room for the box.
     if (Math.abs(offset) < 0.034) continue;
-    const major = mark % label === 0;
+    const major = mark % 100 === 0;
     pen.line([x, y + offset], [x + side * (major ? 0.026 : 0.014), y + offset], { brightness });
     if (major) {
       pen.text(mark, [x + side * 0.036, y + offset - 0.011], { size: 0.026, align, brightness });

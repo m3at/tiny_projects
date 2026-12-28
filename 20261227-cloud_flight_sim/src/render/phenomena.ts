@@ -1,11 +1,10 @@
-import { uniformData } from '../gpu/layout.ts';
-import { pipelinesReady, RasterPipeline, type Resources } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import { Uniform } from '../gpu/layout.ts';
+import { compiled, drawingTo, RasterPipeline, type Resources } from '../gpu/pass.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import * as vec3 from '../linear/vec3.ts';
 import { ramp } from '../math.ts';
 import { weatherShader } from '../shaders/index.ts';
-import type { AircraftPose } from './aircraft.ts';
 import {
   Lightning,
   MAIN_SEGMENTS,
@@ -26,7 +25,8 @@ const CURTAIN_RANGE = 90000;
 const EARTH_RADIUS = 6360000;
 
 type Rain = Pick<StormCell, 'x' | 'z' | 'base' | 'radius' | 'rain'>;
-type Weather = { coverage: number; storm: number; aircraft: AircraftPose; velocity: Vec3 };
+
+type Weather = { coverage: number; storm: number; velocity: Vec3 };
 
 /** Rain, lightning and what else post.wgsl lays over the finished sky; see phenomena.wgsl. */
 export class Phenomena {
@@ -41,12 +41,8 @@ export class Phenomena {
   /** How much of either falls around the camera, from 0 to 1. */
   rain = 0;
   hail = 0;
-  #camera: Vec3 = [0, 0, 0];
-  #forward: Vec3 = [0, 0, -1];
   readonly #device: GPUDevice;
-  readonly #uniform;
-  readonly #buffer: GPUBuffer;
-  #tempest?: Tempest['centre'];
+  readonly #uniform: Uniform;
   #cells: StormCell[] = [];
   #key = '';
   /** The weather, and for how many seconds it has been the same. */
@@ -60,12 +56,8 @@ export class Phenomena {
 
   constructor(device: GPUDevice) {
     this.#device = device;
-    this.#uniform = uniformData(weatherShader, 'phenomena');
-    this.#buffer = device.createBuffer({
-      size: this.#uniform.buffer.byteLength,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    this.views = { phenomena: { buffer: this.#buffer } };
+    this.#uniform = new Uniform(device, weatherShader, 'Phenomena');
+    this.views = { phenomena: this.#uniform.binding };
   }
 
   /** For all but the first image. */
@@ -74,8 +66,7 @@ export class Phenomena {
       fragment: 'drawWeather',
       targets: ['rgba16float', 'rgba16float'],
     });
-    await pipelinesReady(this.#device);
-    this.#draw = draw;
+    this.#draw = await compiled(this.#device, draw);
   }
 
   /** `camera` is in cloud space. */
@@ -87,12 +78,9 @@ export class Phenomena {
     tempest: Tempest,
     flush: boolean,
   ) {
-    const { coverage, storm, aircraft, velocity } = weather;
+    const { coverage, storm, velocity } = weather;
     const [x, y, z] = camera;
-    this.#camera = camera;
-    this.#forward = forward;
     const { centre, grown } = tempest;
-    this.#tempest = grown;
     const key = [Math.floor(x / 3200), Math.floor(z / 3200), coverage, storm, centre].join();
     const kind = [coverage, storm, centre].join();
     if (kind !== this.#kind) this.#settled = 0;
@@ -179,43 +167,15 @@ export class Phenomena {
       bolt: bolt.map((s, i) => ({ start: from[i], brightness: s.brightness, end: to[i] })),
       boltCount: bolt.length,
       boltBound: [...middle, reach],
-      right: aircraft.right,
-      forward: aircraft.forward,
-      offset: aircraft.offset,
       spouts: spouts.map((spout) => ({ ...spout, foot: [spout.foot[0] - x, spout.foot[1] - z] })),
       spoutCount: spouts.length,
-      jet: aircraft.model === 'jet' ? 1 : 0,
     });
-    this.#device.queue.writeBuffer(this.#buffer, 0, this.#uniform.buffer);
   }
 
   /** Rain and waterspouts, in front of the clouds and behind them. */
-  draw(encoder: GPUCommandEncoder, to: GPUTextureView[], resources: Resources, profiler: Profiler) {
-    const pass = encoder.beginRenderPass({
-      colorAttachments: to.map((view) => ({
-        view,
-        loadOp: 'clear',
-        clearValue: [0, 0, 0, 1],
-        storeOp: 'store',
-      })),
-      ...profiler.mark('weather'),
-    });
+  draw(recorder: Recorder, to: readonly GPUTextureView[], resources: Resources) {
+    const pass = recorder.render('drawWeather', drawingTo(to, [0, 0, 0, 1]));
     if (this.#visible) this.#draw?.blit(pass, resources);
     pass.end();
-  }
-
-  /** Lightning on demand, in the nearest rainy cell ahead, for captures. */
-  strike(grounded: boolean) {
-    if (this.#tempest) {
-      this.lightning.strikeWithin(this.#tempest, this.#camera, grounded ? 0.2 : 0.5);
-      return;
-    }
-    const [x, , z] = this.#camera;
-    const [fx = 0, , fz = 0] = this.#forward;
-    const [cell] = this.#cells
-      .map((c) => ({ c, distance: Math.hypot(c.x - x, c.z - z) }))
-      .filter(({ c, distance }) => (c.x - x) * fx + (c.z - z) * fz > 0.8 * distance && c.rain > 0)
-      .sort((a, b) => a.distance - b.distance);
-    if (cell) this.lightning.strike(cell.c, grounded);
   }
 }

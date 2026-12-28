@@ -9,7 +9,7 @@ struct Wake {
   bounds: array<vec4f, WAKE_RUNS>,
 }
 
-@group(0) @binding(59) var<storage, read> wake: Wake;
+var<storage, read> wake: Wake;
 
 /// The part of some rays that passes near the path, and the segments they pass there, one per bit.
 struct WakeReach {

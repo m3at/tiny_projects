@@ -5,4 +5,4 @@ struct Brick {
   level: u32,
 }
 
-@group(0) @binding(35) var<storage, read> bricks: array<Brick>;
+var<storage, read> bricks: array<Brick>;

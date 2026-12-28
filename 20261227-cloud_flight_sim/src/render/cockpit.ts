@@ -1,13 +1,15 @@
+import { PANELS, type PanelName } from '../cockpit/panels.ts';
 import { MAX_STROKES, type Pen, type Spot, STROKE_FLOATS } from '../cockpit/pen.ts';
-import { DIALS } from '../cockpit/trainer.ts';
-import { uniformData } from '../gpu/layout.ts';
-import { OVER, pipelinesReady, RasterPipeline, type Resources } from '../gpu/pass.ts';
+import { Uniform } from '../gpu/layout.ts';
+import { createMemory } from '../gpu/memory.ts';
+import { compiled, OVER, RasterPipeline, type Resources } from '../gpu/pass.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import { hudShader, panelShader } from '../shaders/index.ts';
 
 /** What the pilot has in front of them. The fields after `pen` are those of cockpit.wgsl. */
 export type CockpitImage = {
-  display: 'glass' | 'panel';
+  /** A glass that writes with light, or the panel of an aircraft. */
+  display: 'glass' | PanelName;
   pen: Pen;
   origin: Spot;
   scale: number;
@@ -20,6 +22,7 @@ export type CockpitImage = {
   side: Vec3;
   sunlight: readonly number[];
   skylight: readonly number[];
+  lamplight: readonly number[];
   power: number;
   lamps: readonly number[];
   tangent: number;
@@ -37,8 +40,7 @@ type Pipelines = Record<
 export class CockpitRenderer {
   readonly #device: GPUDevice;
   readonly #format: GPUTextureFormat;
-  readonly #uniform;
-  readonly #uniformBuffer: GPUBuffer;
+  readonly #uniform: Uniform;
   readonly #strokes: GPUBuffer;
   readonly #resources: Resources;
   #pipelines?: Pipelines;
@@ -46,16 +48,10 @@ export class CockpitRenderer {
   constructor(device: GPUDevice, format: GPUTextureFormat) {
     this.#device = device;
     this.#format = format;
-    this.#uniform = uniformData(hudShader, 'cockpit');
-    this.#uniformBuffer = device.createBuffer({
-      size: this.#uniform.buffer.byteLength,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    this.#strokes = device.createBuffer({
-      size: MAX_STROKES * STROKE_FLOATS * 4,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    this.#resources = { cockpit: { buffer: this.#uniformBuffer } };
+    this.#uniform = new Uniform(device, hudShader, 'Cockpit');
+    const size = MAX_STROKES * STROKE_FLOATS * 4;
+    this.#strokes = createMemory(device, size, GPUBufferUsage.VERTEX).buffer;
+    this.#resources = { cockpit: this.#uniform.binding };
   }
 
   /** For all but the first image. */
@@ -81,19 +77,21 @@ export class CockpitRenderer {
         { shaderLocation: 1, offset: 16, format: 'float32x4' },
       ],
     };
-    const pipelines: Pipelines = {
+    const paint = pipeline(panelShader('propeller'), 'paintVertex', 'paintFragment', [strokes]);
+    const panel = (name: PanelName) => ({
+      back: pipeline(panelShader(name), 'fullView', 'panelFragment'),
+      strokes: paint,
+      front: pipeline(panelShader(name), 'coverVertex', 'coverFragment'),
+    });
+    this.#pipelines = await compiled(this.#device, {
       glass: {
         back: pipeline(hudShader, 'fullView', 'glassFragment'),
         strokes: pipeline(hudShader, 'beamVertex', 'beamFragment', [strokes]),
       },
-      panel: {
-        back: pipeline(panelShader, 'fullView', 'panelFragment'),
-        strokes: pipeline(panelShader, 'paintVertex', 'paintFragment', [strokes]),
-        front: pipeline(panelShader, 'coverVertex', 'coverFragment'),
-      },
-    };
-    await pipelinesReady(this.#device);
-    this.#pipelines = pipelines;
+      propeller: panel('propeller'),
+      seaplane: panel('seaplane'),
+      scooper: panel('scooper'),
+    });
   }
 
   draw(
@@ -110,9 +108,7 @@ export class CockpitRenderer {
       pixel: 2 / height,
       strokes: Math.max(count, 1),
     });
-    const { queue } = this.#device;
-    queue.writeBuffer(this.#uniformBuffer, 0, this.#uniform.buffer);
-    queue.writeBuffer(this.#strokes, 0, pen.strokes, 0, count * STROKE_FLOATS);
+    this.#device.queue.writeBuffer(this.#strokes, 0, pen.strokes, 0, count * STROKE_FLOATS);
     back.bind(pass, this.#resources);
     pass.draw(3);
     strokes.bind(pass, this.#resources);
@@ -121,9 +117,9 @@ export class CockpitRenderer {
     // Vertices from 4 on make the second image: a reflection, or a shadow.
     pass.draw(4, count - raised, 4, raised);
     pass.draw(4, count - raised, 0, raised);
-    if (front) {
+    if (front && display !== 'glass') {
       front.bind(pass, this.#resources);
-      pass.draw(4, Object.keys(DIALS).length);
+      pass.draw(4, PANELS[display].dials.length);
     }
   }
 }

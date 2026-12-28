@@ -1,11 +1,12 @@
+import { createMemory, createVolume } from '../gpu/memory.ts';
 import {
   type ComputeKernel,
+  compiled,
   computeKernels,
-  pipelinesReady,
   RasterPipeline,
   type Resources,
 } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import { tempestMarchShader, tempestVolumesShader } from '../shaders/index.ts';
 
 // Mirrors the constants in tempest.wgsl.
@@ -26,7 +27,8 @@ type Size = readonly [number, number, number];
 export class TempestField {
   readonly #device: GPUDevice;
   #kernels?: Record<(typeof KERNELS)[number], ComputeKernel>;
-  #march?: RasterPipeline;
+  /** Lays it over the clouds, given its `views`. */
+  march?: RasterPipeline;
   #volumes?: ReturnType<TempestField['allocate']>;
   #baked = 0;
   /** Such parts of slices so far. */
@@ -53,47 +55,29 @@ export class TempestField {
       fragment: 'marchTempest',
       targets: ['rgba16float', 'r32float'],
     });
-    await pipelinesReady(this.#device);
-    this.#kernels = kernels;
-    this.#march = march;
+    [this.#kernels, this.march] = await compiled(this.#device, [kernels, march] as const);
   }
 
   private allocate() {
-    const device = this.#device;
-    const volume = (label: string, size: Size) =>
-      device
-        .createTexture({
-          label,
-          size: [...size],
-          dimension: '3d',
-          format: 'rgba16float',
-          usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-        })
-        .createView();
-    const slice = () => ({
-      buffer: device.createBuffer({
-        size: 16,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      }),
-    });
+    const slice = () => createMemory(this.#device, 16, GPUBufferUsage.UNIFORM);
     return {
       bakeSlice: slice(),
       lightSlice: slice(),
       views: {
-        tempestField: volume('tempest field', FIELD_SIZE),
-        tempestLight: volume('tempest light', LIGHT_SIZE),
+        tempestField: createVolume(this.#device, FIELD_SIZE),
+        tempestLight: createVolume(this.#device, LIGHT_SIZE),
       },
     };
   }
 
   /** Bakes and lights the volumes over time. */
-  update(encoder: GPUCommandEncoder, resources: Resources, profiler: Profiler, flush: boolean) {
+  update(recorder: Recorder, resources: Resources, flush: boolean) {
     if (!this.#kernels) return;
     const { bakeTempest, lightTempest } = this.#kernels;
     this.#volumes ??= this.allocate();
     const { bakeSlice, lightSlice, views } = this.#volumes;
     const all = { ...resources, ...views };
-    const pass = encoder.beginComputePass(profiler.mark('tempest field'));
+    const pass = recorder.compute('bakeTempest');
     const fill = (
       kernel: ComputeKernel,
       tempestSlice: GPUBufferBinding,
@@ -123,15 +107,6 @@ export class TempestField {
       else fill(lightTempest, lightSlice, views.tempestLight, from, [share, height, 1]);
       this.#lit += flush ? parts : 1;
     }
-    pass.end();
-  }
-
-  draw(encoder: GPUCommandEncoder, to: GPUTextureView[], resources: Resources, profiler: Profiler) {
-    const pass = encoder.beginRenderPass({
-      colorAttachments: to.map((view) => ({ view, loadOp: 'clear', storeOp: 'store' })),
-      ...profiler.mark('tempest'),
-    });
-    this.#march?.blit(pass, { ...resources, ...this.#volumes?.views });
     pass.end();
   }
 }

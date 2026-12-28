@@ -1,7 +1,7 @@
 // Ray casting and shading of the islands.
 
 // Close-up detail, see land_tiles.wgsl.
-@group(0) @binding(49) var groundTile: texture_2d_array<f32>;
+var groundTile: texture_2d_array<f32>;
 
 const FOREST = 0u;
 const ROCK = 1u;
@@ -142,8 +142,8 @@ fn lava(at: vec2f, footprint: f32) -> vec4f {
   }
   let covers = smoothstep(-0.5, 0.5, inside / max(footprint, 1.5));
   if (covers <= 0.0) { return vec4f(0.0); }
-  let coarse = textureSampleLevel(detailTile, linearRepeat, vec3f(p / plates, frame.time * 0.004), log2(max(footprint * 128.0 / plates, 1.0)));
-  let fine = textureSampleLevel(detailTile, linearRepeat, vec3f(p / plates * 3.0, 0.5), log2(max(footprint * 384.0 / plates, 1.0)));
+  let coarse = detailAt(vec3f(p / plates, frame.time * 0.004), footprint * 128.0 / plates);
+  let fine = detailAt(vec3f(p / plates * 3.0, 0.5), footprint * 384.0 / plates);
   // Cracks that are too thin to see add up to an even glow.
   let seams = mix(smoothstep(0.8, 1.0, coarse.g + 0.1 * heat) + 0.4 * smoothstep(0.85, 1.05, fine.g + 0.1 * heat), 0.16, smoothstep(1.0, 4.0, footprint));
   // The middle of the stream is too fast for much of a crust.
@@ -176,23 +176,21 @@ fn shadeTerrain(dir: vec3f, distance: f32, noise: f32) -> vec3f {
       up = normalize(vec3f(along.x * wall.w - along.y * wall.y, wall.z, along.y * wall.w + along.x * wall.y));
     }
   }
-  var cover = textureSampleLevel(terrainCover, linearRepeat, terrainAt(p.xz, level), level, 0.0);
-  let limestone = cover.r * cover.g > 0.5;
-  if (limestone) { cover = vec4f(0.0, 0.0, cover.ba); }
   let world = vec3f(p.x + frame.worldCamera.x, height, p.z + frame.worldCamera.y);
 
   // What grows or lies here. Far away, where a pixel covers several materials, it is one of them at random.
-  let broad = textureSampleLevel(shapeTile, linearRepeat, world / 2048.0, 0.0);
-  let mottle = textureSampleLevel(detailTile, linearRepeat, world / 256.0, log2(max(footprint * 0.5, 1.0)));
   let either = 0.5 + 0.6 * (noise - 0.5) * smoothstep(0.5, 3.0, footprint);
   let steep = 1.0 - up.y;
-  let ash = max(2.0 * cover.b - 1.0, 0.0);
-  // Of the wider surroundings.
-  let wide = sampleTerrain(p.xz, min(level + 5u, TERRAIN_LEVELS - 1u)).r;
-  let rocky = smoothstep(0.27, 0.42, rockiness(steep, mottle, cover, ash) - 0.2 * f32(limestone) * smoothstep(5.0, 18.0, height));
-  let beach = falloff(2.3, 3.1, height + (mottle.a - 0.5) * 1.2 + (broad.a - 0.5) * 1.6) * falloff(0.05, 0.16, steep) * max(falloff(8.0, 18.0, wide), max(ash, f32(limestone)));
-  let wooded = smoothstep(0.33, 0.55, woodiness(steep, broad, mottle, cover, ash, wide, f32(limestone))) *
-    smoothstep(0.02, 0.09, cover.a);
+  let here = groundAt(p.xz, level, world, steep, footprint * 0.5);
+  let cover = here.cover;
+  let limestone = here.limestone;
+  let ash = here.ash;
+  let broad = here.broad;
+  let mottle = here.mottle;
+  let wide = here.wide;
+  let rocky = smoothstep(0.27, 0.42, here.rocky - 0.2 * limestone * smoothstep(5.0, 18.0, height));
+  let beach = falloff(2.3, 3.1, height + (mottle.a - 0.5) * 1.2 + (broad.a - 0.5) * 1.6) * falloff(0.05, 0.16, steep) * max(falloff(8.0, 18.0, wide), max(ash, limestone));
+  let wooded = smoothstep(0.33, 0.55, here.wooded) * smoothstep(0.02, 0.09, cover.a);
   // The edges of the forest follow its crowns.
   let crown = textureSampleLevel(groundTile, wavesSampler, world.xz / TILE_PERIOD[FOREST], FOREST, log2(max(footprint * 4.0, 1.0))).r - 0.5;
   var layer = select(LOOSE, FOREST, wooded + 0.9 * crown > either && beach < 0.5);
@@ -282,40 +280,39 @@ fn shadeTerrain(dir: vec3f, distance: f32, noise: f32) -> vec3f {
   var stone = vec3f(0.0);
   if (layer == ROCK || (layer == LOOSE && stony > 0.0 && tile.r > 0.22)) {
     // Beds of lava, tilted a little, some of them red with iron.
-    let bedding = textureSampleLevel(detailTile, linearRepeat,
-      vec3f(world.x / 1024.0, (world.y + 24.0 * mottle.a + 190.0 * broad.r) / 256.0 + world.x / 1638.4, world.z / 1024.0), log2(max(footprint, 1.0)));
+    let bedding = detailAt(vec3f(world.x / 1024.0, (world.y + 24.0 * mottle.a + 190.0 * broad.r) / 256.0 + world.x / 1638.4, world.z / 1024.0), footprint);
     // Water leaves dark and rusty streaks down the faces, most of all in the gullies.
-    let streaks = textureSampleLevel(detailTile, linearRepeat, world / vec3f(64.0, 1024.0, 64.0), log2(max(footprint * 2.0, 1.0)));
+    let streaks = detailAt(world / vec3f(64.0, 1024.0, 64.0), footprint * 2.0);
     let washed = smoothstep(0.35, 0.75, 0.55 * streaks.r + 0.5 * cover.a);
     stone = mix(vec3f(0.045, 0.041, 0.039), vec3f(0.15, 0.128, 0.108),
-      clamp(mix(bedding.b * 1.6 - 0.45, 0.25, 0.75 * washed) + 0.5 * tile.g - 0.1, 0.0, 1.0));
+      saturate(mix(bedding.b * 1.6 - 0.45, 0.25, 0.75 * washed) + 0.5 * tile.g - 0.1));
     stone = mix(stone, vec3f(0.15, 0.075, 0.047), smoothstep(0.55, 0.85, bedding.a * 0.6 + streaks.g * 0.4) * 0.4);
     stone = mix(stone, vec3f(0.035, 0.033, 0.034), ash * 0.8);
-    if (limestone) {
+    if (limestone > 0.0) {
       // Pale where it broke off lately, ochre where water has seeped out, and stained black where it runs.
-      stone = mix(vec3f(0.17, 0.165, 0.155), vec3f(0.42, 0.39, 0.34), clamp(bedding.b * 1.8 - 0.5 + 0.4 * tile.g, 0.0, 1.0));
+      stone = mix(vec3f(0.17, 0.165, 0.155), vec3f(0.42, 0.39, 0.34), saturate(bedding.b * 1.8 - 0.5 + 0.4 * tile.g));
       stone = mix(stone, vec3f(0.36, 0.2, 0.09), 0.75 * smoothstep(0.5, 0.75, 0.6 * streaks.a + 0.4 * bedding.a));
       stone *= mix(1.0, 0.22, smoothstep(0.5, 0.72, 0.7 * streaks.r + 0.3 * mottle.r + 0.3 * (tile.g - 0.5) - 0.12 * f32(within)));
     }
   }
   let leaf = leafColor(broad.b * 1.6 - 0.5 + (tile.g - 0.5) * 0.9);
-  let meadow = mix(vec3f(0.042, 0.066, 0.017), vec3f(0.13, 0.115, 0.048), clamp(broad.a * 1.5 - 0.5 - cover.a * 0.4 + 0.4 * mottle.b, 0.0, 1.0));
+  let meadow = mix(vec3f(0.042, 0.066, 0.017), vec3f(0.13, 0.115, 0.048), saturate(broad.a * 1.5 - 0.5 - cover.a * 0.4 + 0.4 * mottle.b));
   var albedo: vec3f;
   var leaves = 0.0;
   var open: f32;
   switch layer {
     case FOREST: {
       // On limestone this is the undergrowth below the trees of scatter.wgsl.
-      albedo = leaf * (0.4 + 0.5 * mottle.r + 0.7 * tile.g) * select(1.0, 0.5, limestone);
+      albedo = leaf * (0.4 + 0.5 * mottle.r + 0.7 * tile.g) * mix(1.0, 0.5, limestone);
       leaves = 1.0;
       open = 0.12 + 1.5 * sq(tile.r);
     }
     case ROCK: {
       open = 0.5 + 0.6 * tile.r;
       // Ferns and grass hold on to ledges.
-      let ledge = smoothstep(0.35, 0.95, normal.y * 0.6 + up.y * 0.5 + (mottle.g + mottle.a - 1.0) * 0.5 + f32(limestone) * (0.7 * mottle.g - 0.08)) *
-        (1.0 - ash) * smoothstep(3.0, 9.0, height - 5.0 * f32(limestone));
-      albedo = mix(stone, select(meadow * vec3f(0.55, 0.6, 0.6), leaf, limestone), ledge * (0.6 + 0.4 * smoothstep(0.3, 0.6, grain.r)));
+      let ledge = smoothstep(0.35, 0.95, normal.y * 0.6 + up.y * 0.5 + (mottle.g + mottle.a - 1.0) * 0.5 + limestone * (0.7 * mottle.g - 0.08)) *
+        (1.0 - ash) * smoothstep(3.0, 9.0, height - 5.0 * limestone);
+      albedo = mix(stone, mix(meadow * vec3f(0.55, 0.6, 0.6), leaf, limestone), ledge * (0.6 + 0.4 * smoothstep(0.3, 0.6, grain.r)));
     }
     default: {
       open = mix(0.75 + 0.35 * tile.r, 1.0, beach);
@@ -331,7 +328,7 @@ fn shadeTerrain(dir: vec3f, distance: f32, noise: f32) -> vec3f {
   }
 
   // The sea has dissolved a notch into limestone, whose roof keeps the light out.
-  let notch = f32(limestone) * falloff(2.4, 3.4, height + 2.0 * (mottle.b - 0.5)) * smoothstep(0.2, 0.5, steep);
+  let notch = limestone * falloff(2.4, 3.4, height + 2.0 * (mottle.b - 0.5)) * smoothstep(0.2, 0.5, steep);
   open *= 1.0 - 0.6 * notch;
   sunny *= 1.0 - 0.7 * notch;
   // Rock that the waves reach is black and shines.
@@ -342,9 +339,8 @@ fn shadeTerrain(dir: vec3f, distance: f32, noise: f32) -> vec3f {
   let falling = smoothstep(0.25, 0.45, steep);
   var current = 0.0;
   if (cover.r > 0.1) {
-    let strands = textureSampleLevel(detailTile, linearRepeat,
-      vec3f(world.x / 32.0, (world.y + frame.time * 16.0) / 256.0, world.z / 32.0), log2(max(footprint * 2.0, 1.0)));
-    let ledges = textureSampleLevel(detailTile, linearRepeat, vec3f(world.x / 256.0, world.y / 128.0, world.z / 256.0), log2(max(footprint, 1.0))).b;
+    let strands = detailAt(vec3f(world.x / 32.0, (world.y + frame.time * 16.0) / 256.0, world.z / 32.0), footprint * 2.0);
+    let ledges = detailAt(vec3f(world.x / 256.0, world.y / 128.0, world.z / 256.0), footprint).b;
     current = smoothstep(0.35, 0.7, cover.r + ((strands.r - 0.5) * 0.9 + (ledges - 0.4) * 0.7) * falling);
     let white = mix(0.1 * smoothstep(0.5, 0.8, strands.b), clamp(0.55 + 0.9 * (strands.r - 0.5) + 0.8 * (ledges - 0.4), 0.15, 1.0), falling);
     albedo = mix(albedo, mix(vec3f(0.02, 0.05, 0.045), vec3f(0.9), white), current);
@@ -378,7 +374,7 @@ fn shadeTerrain(dir: vec3f, distance: f32, noise: f32) -> vec3f {
   let leafy = normalize(mix(normal, vec3f(0.0, 1.0, 0.0), 0.3 * leaves));
   let light = directLight(height);
   let above = light * cloudShadow(p) * ashShadow(p);
-  let sunlight = above * terrainShadow(p, reach, footprint, noise) * sunny * (1.0 - aircraftCover(p, frame.light, 0.01));
+  let sunlight = above * terrainShadow(p, reach, footprint, noise) * sunny * aircraftShade(p, frame.light, 0.02);
   let direct = (sunlight * max(dot(leafy, frame.light), 0.0) + above * glimmer + lampLight(p)) / PI;
   // Steep ground faces other ground, much of it in the sun.
   let bounced = light * min(steep, 1.0) * (0.2 + max(frame.light.y, 0.0)) * 0.02;
@@ -448,13 +444,13 @@ fn plumes(dir: vec3f, limit: f32, noise: f32) -> vec4f {
       let at = vec3f(q.x + frame.worldCamera.x, q.y + frame.altitude, q.z + frame.worldCamera.y);
       if (fountain) {
         // Clots of lava, thrown up and falling back.
-        let clots = textureSampleLevel(detailTile, linearRepeat, vec3f(at.x, at.y - 22.0 * frame.time, at.z) / 32.0, 0.0);
+        let clots = detailAt(vec3f(at.x, at.y - 22.0 * frame.time, at.z) / 32.0, 0.0);
         let share = through * (1.0 - exp(-max(inside + clots.r - 0.85, 0.0) * falloff(0.3, 1.0, up) * stride * 0.5));
         light += share * moltenLight() * vec3f(1.6, 1.3, 1.0) * (1.3 - up);
         through -= share;
         continue;
       }
-      let billow = textureSampleLevel(detailTile, linearRepeat, (at - plume.axis * frame.time * 0.03) / 128.0, 0.0).r;
+      let billow = detailAt((at - plume.axis * frame.time * 0.03) / 128.0, 0.0).r;
       let density = max(inside * 1.6 + billow - 0.95, 0.0) * falloff(0.35, 1.0, up) * smoothstep(-0.05, 0.03, up) * select(0.007, 0.05, sea);
       let share = through * (1.0 - exp(-density * stride));
       // Fumes are bluish and take light away.

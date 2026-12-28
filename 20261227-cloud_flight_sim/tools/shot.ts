@@ -2,6 +2,10 @@
  * Captures screenshots and GPU timings from the running dev server.
  *
  *   node tools/shot.ts [--firefox] [--size 1280x800] [--out dir] name '{"y":1200}' [name '{...}']...
+ *
+ * With `fly`, a list of seconds and controls, it is a scripted flight instead, with one image after each step:
+ *
+ *   node tools/shot.ts dive '{"at":[0,300,0],"settings":{"aircraft":"jet"},"fly":[[2,{"pitch":-0.5}],[1,{"throttle":1}]]}'
  */
 import { mkdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -52,6 +56,19 @@ try {
   await Promise.race([page.waitForFunction('window.sim', { timeout: 15_000 }), failed]);
   for (let i = 0; i < positionals.length; i += 2) {
     const [name, json = '{}'] = positionals.slice(i, i + 2);
+    const { fly, ...start } = JSON.parse(json);
+    if (fly) {
+      await page.evaluate(`sim.begin(${JSON.stringify(start)})`);
+      for (const [step, [seconds, controls]] of fly.entries()) {
+        const state = await page.evaluate(`sim.fly(${seconds}, ${JSON.stringify(controls ?? {})})`);
+        await page.screenshot({ path: `${values.out}/${name}-${step + 1}.png` });
+        const rounded = JSON.stringify(state, (_, v) =>
+          typeof v === 'number' ? Number(v.toFixed(3)) : v,
+        );
+        console.log(`${name}-${step + 1}: ${rounded}`);
+      }
+      continue;
+    }
     const timings = (await page.evaluate(`sim.shoot(${json}, ${Number(values.frames)})`)) as Record<
       string,
       number

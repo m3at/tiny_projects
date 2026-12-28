@@ -2,8 +2,8 @@
 // ground, seen from above, and a rock face, seen from the side. r = height, g = a random shade per crown,
 // block or stone, ba = slope.
 
-@group(0) @binding(38) var groundOut: texture_storage_2d_array<rgba8unorm, write>;
-@group(0) @binding(39) var groundMip: texture_2d_array<f32>;
+var groundOut: texture_storage_2d_array<rgba8unorm, write>;
+var groundMip: texture_2d_array<f32>;
 
 const TILE_SIZE = 1024.0;
 

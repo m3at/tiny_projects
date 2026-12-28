@@ -4,6 +4,8 @@
  * coordinates, so moving the camera replaces the bricks that enter and leaves the rest alone.
  */
 
+import { createMemory } from '../gpu/memory.ts';
+
 /** Camera coordinates wrap here to stay precise in f32; shader textures repeat within it. */
 export const WORLD_WRAP = 131072;
 
@@ -82,11 +84,7 @@ export class BrickBuffer {
 
   constructor(device: GPUDevice, levels: number) {
     this.#device = device;
-    this.#buffer = device.createBuffer({
-      label: 'bricks',
-      size: levels * SLOT_SIZE,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
+    this.#buffer = createMemory(device, levels * SLOT_SIZE, GPUBufferUsage.STORAGE).buffer;
     this.slots = Array.from({ length: levels }, (_, level) => ({
       buffer: this.#buffer,
       offset: level * SLOT_SIZE,

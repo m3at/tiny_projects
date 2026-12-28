@@ -4,10 +4,9 @@
 // Its axis is a streamline of the flow into a corner, the hyperbola u v = const, where u is metres
 // downwind and v metres below the level at which the ash floats away.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(41) var<storage, read> ambient: Ambient;
-@group(0) @binding(42) var cloudColor: texture_2d<f32>;
-@group(0) @binding(43) var cloudDistance: texture_2d<f32>;
+var<storage, read> ambient: Ambient;
+var cloudColor: texture_2d<f32>;
+var cloudDistance: texture_2d<f32>;
 
 // How much light it scatters rather than absorbs.
 const ASH_ALBEDO = vec3f(0.32, 0.28, 0.25);
@@ -36,7 +35,7 @@ struct AshSample {
 /// The two directions that belong to `AshPoint.at.xy`, as metres downwind and up, given u and v.
 fn ashAxes(u: f32, v: f32) -> mat2x2f {
   let way = vec2f(max(u, 1.0), max(v, 0.0)) / length(vec2f(max(u, 1.0), max(v, 0.0)));
-  return mat2x2f(way, vec2f(way.y, -way.x));
+  return mat2x2f(way, -turned(way));
 }
 
 /// How sharply it bends: the harder it blows, the earlier the column gives in.
@@ -59,7 +58,7 @@ fn ashPoint(p: vec3f) -> AshPoint {
   let along = (u * u - v * max(v, 0.0)) / r + ASH_RISE;
   let a = max(along, 0.0);
   let size = ashSize(a);
-  let across = vec2f(outside + 0.025 * a * sin(ashWave(a) / 4096.0), dot(o, vec2f(-wind.y, wind.x)) - ashSway(a));
+  let across = vec2f(outside + 0.025 * a * sin(ashWave(a) / 4096.0), dot(o, turned(wind)) - ashSway(a));
   // Distance to an ellipse, near enough.
   let inner = length(across / size);
   let d = inner * (inner - 1.0) / max(length(across / (size * size)), 1e-6);
@@ -81,23 +80,23 @@ fn sampleAsh(point: AshPoint, footprint: f32) -> AshSample {
   if (d > reach) { return AshSample(0.0, (d - reach) * 0.8 + 20.0, 0.0, 0.0); }
 
   let c = point.at - vec3f(ashDrift(), 0.0, 0.0);
-  let shape = textureSampleLevel(shapeTile, linearRepeat, c / 4096.0, log2(max(footprint / 6.0, 1.0)));
+  let shape = shapeAt(c / 4096.0, footprint / 6.0);
   let billow = shapeRelief(shape);
   d -= big * billow;
   if (d > 0.55 * (small + detail)) { return AshSample(0.0, (d - 0.55 * (small + detail)) * 0.6 + 12.0, 0.0, 0.0); }
-  let lump = shapeRelief(textureSampleLevel(shapeTile, linearRepeat, (c.zxy + 140.0 * (shape.gag - 0.5)) / 1024.0, log2(max(footprint / 2.0, 1.0))));
+  let lump = shapeRelief(shapeAt((c.zxy + 140.0 * (shape.gag - 0.5)) / 1024.0, footprint / 2.0));
   d -= small * lump;
   var relief = 0.5 * billow + 0.8 * lump;
   let softness = 12.0 + footprint + 0.03 * a + 1.1 * height * veiled;
   // Deep inside nobody sees it, and little of it is left where the surface is soft.
   let near = falloff(0.5 * softness, softness + detail, -d);
   if (footprint < 45.0 && near > 0.0) {
-    let fine = textureSampleLevel(detailTile, linearRepeat, (c + 70.0 * (shape.agg - 0.5)) / 512.0, log2(max(max(footprint / 3.0, softness / 20.0), 1.0))).r - 0.45;
+    let fine = detailAt((c + 70.0 * (shape.agg - 0.5)) / 512.0, max(footprint / 3.0, softness / 20.0)).r - 0.45;
     d -= detail * fine * near;
     relief += 0.6 * fine * near;
     let close = falloff(1.5, 3.0, footprint) * falloff(10.0, 50.0, abs(d)) * falloff(40.0, 80.0, softness);
     if (close > 0.0) {
-      let finest = close * (textureSampleLevel(detailTile, linearRepeat, c.zxy / 128.0, log2(max(footprint * 2.0, 1.0))).r - 0.45);
+      let finest = close * (detailAt(c.zxy / 128.0, footprint * 2.0).r - 0.45);
       d -= 18.0 * finest;
       relief += 0.4 * finest;
     }
@@ -117,7 +116,7 @@ fn ashSource(p: vec3f, point: AshPoint, ash: AshSample, footprint: f32, noise: f
 
   // Through the smooth plume the way to the sun is a chord of an ellipse.
   let light = vec2f(dot(frame.light.xz, wind), frame.light.y);
-  let toSun = vec2f(dot(axes[1], light), dot(frame.light.xz, vec2f(-wind.y, wind.x))) / point.size;
+  let toSun = vec2f(dot(axes[1], light), dot(frame.light.xz, turned(wind))) / point.size;
   let place = point.at.yz / point.size;
   let a = max(dot(toSun, toSun), 1e-9);
   let b = dot(place, toSun);
@@ -137,7 +136,7 @@ fn ashSource(p: vec3f, point: AshPoint, ash: AshSample, footprint: f32, noise: f
   let open = clamp(1.0 + 1.9 * ash.relief, 0.2, 2.0) / (1.0 + 0.004 * ash.depth);
   // Sky and sea are hidden by what lies above and below.
   let down = -axes[1].y * point.at.y / point.size.x;
-  let sky = mix(ambient.ground, ambient.sky, clamp(0.5 - 0.6 * down, 0.0, 1.0));
+  let sky = mix(ambient.ground, ambient.sky, saturate(0.5 - 0.6 * down));
 
   let toLake = vec3f(frame.volcano.x, lakeAltitude() - altitudeAt(vec3f(0.0)), frame.volcano.y) - p;
   let r2 = dot(toLake, toLake);
@@ -150,7 +149,7 @@ fn ashSource(p: vec3f, point: AshPoint, ash: AshSample, footprint: f32, noise: f
 /// Between which distances a ray is in the wedge around the plume, in any wind up to 15 m/s.
 fn ashSpan(dir: vec3f) -> vec2f {
   let wind = downwind();
-  let across = vec2f(-wind.y, wind.x);
+  let across = turned(wind);
   let o = -frame.volcano.xy;
   // Metres downwind of the crater, above the lake and sideways.
   let start = vec3f(dot(o, wind), frame.altitude - lakeAltitude(), dot(o, across));
@@ -174,10 +173,10 @@ fn marchAsh(in: FullscreenVarying) -> CloudLayer {
   let texel = vec2i(in.position.xy);
   let others = textureLoad(cloudColor, texel, 0);
   let othersAt = textureLoad(cloudDistance, texel, 0).r;
-  let uv = in.uv + frame.cloudJitter / frame.cloudSize;
+  let uv = in.uv + frame.jitter / frame.cloudSize;
   let dir = viewRay(uv);
   let span = ashSpan(dir);
-  let surface = textureLoad(surfaceDistance, vec2u(clamp(uv, vec2f(0.0), vec2f(0.9999)) * frame.size), 0).r;
+  let surface = surfaceAt(uv);
   var end = min(span.y, surface);
   if (others.a < 0.01) { end = min(end, othersAt); }
   var t = span.x;
@@ -186,9 +185,8 @@ fn marchAsh(in: FullscreenVarying) -> CloudLayer {
   let mu = dot(dir, frame.light);
   let phase = mix(henyeyGreenstein(mu, 0.65), henyeyGreenstein(mu, -0.2), 0.45);
   var through = 1.0;
-  var light = vec3f(0.0);
-  var distance = 0.0;
-  var weight = 0.0;
+  // Radiance and distance, weighted by how much of them is seen.
+  var seen = vec4f(0.0);
   var first = true;
   var lit = vec3f(0.0);
   var refresh = true;
@@ -221,21 +219,14 @@ fn marchAsh(in: FullscreenVarying) -> CloudLayer {
     // Two samples share their light.
     if (refresh) { lit = ashSource(p, point, ash, footprint, fract(noise + 0.618 * f32(i)), phase); }
     refresh = !refresh;
-    let stepThrough = exp(-ash.density * stride);
-    let absorbed = through * (1.0 - stepThrough);
-    light += absorbed * lit;
-    distance += absorbed * t;
-    weight += absorbed;
-    through *= stepThrough;
+    let absorbed = through * (1.0 - exp(-ash.density * stride));
+    seen += absorbed * vec4f(lit, t);
+    through -= absorbed;
     t += stride;
   }
-  if (weight <= 0.0) { return CloudLayer(others, vec4f(othersAt)); }
-  distance /= weight;
-  if (through <= 0.1) {
-    light /= 1.0 - through;
-    through = 0.0;
-  }
-  let haze = aerialPerspective(uv, distance);
-  let ash = vec4f(light * haze.a + haze.rgb * (1.0 - through), through);
-  return layClouds(ash, distance, others, othersAt);
+  if (through > 0.9999) { return CloudLayer(others, vec4f(othersAt)); }
+  seen /= 1.0 - through;
+  if (through <= 0.1) { through = 0.0; }
+  let haze = aerialPerspective(uv, seen.w);
+  return layClouds(vec4f((seen.rgb * haze.a + haze.rgb) * (1.0 - through), through), seen.w, others, othersAt);
 }

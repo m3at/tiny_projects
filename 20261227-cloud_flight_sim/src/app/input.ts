@@ -7,20 +7,20 @@ import { Throttle } from './throttle.ts';
 export type Command =
   'camera' | 'aircraft' | 'assist' | 'pause' | 'hide' | 'panel' | 'recentre' | 'close' | Weather;
 
-const KEY_COMMANDS: Record<string, Command> = {
-  KeyC: 'camera',
-  KeyF: 'aircraft',
-  KeyX: 'assist',
-  KeyP: 'pause',
-  KeyH: 'hide',
-  KeyM: 'panel',
-  Escape: 'close',
-  Digit1: 'clear',
-  Digit2: 'fair',
-  Digit3: 'towering',
-  Digit4: 'broken',
-  Digit5: 'tempest',
-};
+const KEY_COMMANDS = new Map<string, Command>([
+  ['KeyC', 'camera'],
+  ['KeyF', 'aircraft'],
+  ['KeyX', 'assist'],
+  ['KeyP', 'pause'],
+  ['KeyH', 'hide'],
+  ['KeyM', 'panel'],
+  ['Escape', 'close'],
+  ['Digit1', 'clear'],
+  ['Digit2', 'fair'],
+  ['Digit3', 'towering'],
+  ['Digit4', 'broken'],
+  ['Digit5', 'tempest'],
+]);
 
 const PAD_COMMANDS: Record<number, Command> = {
   [Pad.A]: 'assist',
@@ -32,7 +32,7 @@ const PAD_COMMANDS: Record<number, Command> = {
 };
 
 const FLYING_KEYS = /^(Key[WASDQE]|Arrow\w+|Shift\w+|Space)$/;
-const HELD_KEYS = /^(KeyB|Comma|Period)$/;
+const HELD_KEYS = /^(Key[BG]|Comma|Period)$/;
 /** A held D-pad repeats after a pause while it operates the menu, in seconds. */
 const REPEAT = { delay: 0.35, interval: 0.09 };
 
@@ -51,6 +51,7 @@ export class Input {
     throttle: 0.6,
     afterburner: false,
     brake: 0,
+    drop: false,
   };
   /** Look offset in radians, applied by the camera. */
   readonly look = { yaw: 0, pitch: 0 };
@@ -63,6 +64,8 @@ export class Input {
   source: 'keyboard' | 'gamepad' = 'keyboard';
   readonly pad = new GamepadReader();
   onCommand: (command: Command) => void = () => {};
+  /** Asks to look from so many times as far. */
+  onZoom: (factor: number) => void = () => {};
   /** Receives gamepad buttons before they become commands; returns true to consume them. */
   onButton: (button: number) => boolean = () => false;
   /** The gamepad in use went away, or one was connected that cannot be read. */
@@ -85,7 +88,7 @@ export class Input {
       // A focused control keeps the keys that operate it; the rest still fly.
       const control = (e.target as HTMLElement).closest('input, button, summary');
       if (control && /^(Arrow\w+|Space|Enter|Tab)$/.test(e.code)) return;
-      const command = KEY_COMMANDS[e.code];
+      const command = KEY_COMMANDS.get(e.code);
       if (FLYING_KEYS.test(e.code) || HELD_KEYS.test(e.code)) {
         e.preventDefault();
         this.#held.add(e.code);
@@ -119,6 +122,15 @@ export class Input {
       // Whole turns are dropped, so the view returns the short way round.
       this.look.yaw = Math.atan2(Math.sin(this.look.yaw), Math.cos(this.look.yaw));
     };
+    surface.addEventListener(
+      'wheel',
+      (e) => {
+        // Not the page, which a pinch would zoom.
+        e.preventDefault();
+        this.onZoom(Math.exp(clamp(e.deltaY, -60, 60) * 0.004));
+      },
+      { passive: false },
+    );
     surface.addEventListener('pointerup', release);
     surface.addEventListener('pointercancel', release);
   }
@@ -165,6 +177,7 @@ export class Input {
     const c = this.controls;
     let [faster, slower] = [false, false];
     this.clock = held('Period') - held('Comma');
+    c.drop = held('KeyG') > 0 || this.pad.held(Pad.LeftStick);
     if (this.source === 'gamepad') {
       const live = this.#blocked ? 0 : 1;
       c.roll = curve(x) * live;

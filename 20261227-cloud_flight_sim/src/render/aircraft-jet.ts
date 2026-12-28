@@ -3,8 +3,6 @@ import {
   type AircraftMesh,
   addPilot,
   type Box,
-  GAP,
-  hingeLine,
   hoop,
   interpolate,
   Material,
@@ -27,16 +25,10 @@ export const flameBounds = (reheat: number): Box => ({
 export const VAPOUR: Box = { low: [-4.6, 0.06, -3], high: [4.6, 0.95, 4.6] };
 export const CONE: Box = { low: [-6, -6, -3], high: [6, 6, 4.6] };
 
-/** Hinge line of ailerons and rudders as a chord fraction. */
-const HINGE = 0.76;
-
 /** Rows of z, half width, height of the chine, height above and depth below it, sharpness. */
 const FUSELAGE = [
   [-8.5, 0.012, -0.24, 0.012, 0.012, 2, 2],
-  [-8.2, 0.11, -0.235, 0.09, 0.085, 2, 2],
   [-7.5, 0.29, -0.21, 0.24, 0.21, 1.9, 2],
-  [-6.6, 0.46, -0.17, 0.37, 0.33, 1.8, 2],
-  [-5.6, 0.61, -0.12, 0.49, 0.44, 1.7, 2.1],
   [-4.4, 0.75, -0.05, 0.6, 0.54, 1.6, 2.2],
   [-3.2, 0.88, 0, 0.68, 0.6, 1.6, 2.4],
   [-1.8, 1.02, 0.04, 0.67, 0.6, 1.6, 2.6],
@@ -60,21 +52,19 @@ const NACELLE = [
 ];
 
 const CANOPY = [
-  [-6.35, 0.2, 0.03, 0.02],
-  [-6.0, 0.24, 0.2, 0.17],
-  [-5.4, 0.3, 0.34, 0.44],
-  [-4.7, 0.36, 0.42, 0.65],
-  [-4.0, 0.4, 0.43, 0.66],
-  [-3.2, 0.42, 0.38, 0.52],
-  [-2.4, 0.42, 0.28, 0.35],
-  [-1.7, 0.42, 0.16, 0.2],
+  [-6.35, 0, 0.2, 0.03, 0.02],
+  [-6.0, 0, 0.24, 0.2, 0.17],
+  [-5.4, 0, 0.3, 0.34, 0.44],
+  [-4.7, 0, 0.36, 0.42, 0.65],
+  [-4.0, 0, 0.4, 0.43, 0.66],
+  [-3.2, 0, 0.42, 0.38, 0.52],
+  [-1.7, 0, 0.42, 0.16, 0.2],
 ];
 
 /** A leading-edge extension that curves into a cropped delta. */
 const WING_RIBS = [
   [0.5, -5.7, 3.9, 0.06],
   [0.68, -5.15, 3.9, 0.08],
-  [0.85, -4.55, 3.9, 0.1],
   [1.05, -3.85, 3.9, 0.13],
   [1.3, -3.05, 3.9, 0.17],
   [1.55, -2.35, 3.9, 0.2],
@@ -82,7 +72,6 @@ const WING_RIBS = [
   [2.1, -1.2, 3.82, 0.23],
   [2.5, -0.68, 3.74, 0.21],
   [3.5, 0.52, 3.5, 0.14],
-  [4.6, 1.84, 3.24, 0.08],
   [5.2, 2.56, 3.1, 0.05],
 ];
 
@@ -179,24 +168,25 @@ function engine(mesh: MeshBuilder, side: number) {
 /** Builds a twin-engined, twin-tailed fighter, nose towards -z. */
 export function buildJet(): AircraftMesh {
   const mesh = new MeshBuilder();
-  mesh.hull({ centre: [0, 0.03], size: [1.02, 0.5], ends: [-8.5, -3, 2, 5.6] });
+  mesh.tip = [5.1, -0.03];
+  mesh.hulls.push({ centre: [0, 0.03], size: [1.02, 0.5], ends: [-8.5, -3, 2, 5.6] });
   for (const side of [-1, 1]) {
-    mesh.hull({ centre: [side * 0.95, -0.17], size: [0.6, 0.6], ends: [-2.8, -2.4, 6, 9] });
+    mesh.hulls.push({ centre: [side * 0.95, -0.17], size: [0.6, 0.6], ends: [-2.8, -2.4, 6, 9] });
   }
 
   mesh.loft(
-    refine(FUSELAGE, 1).map(
+    refine(FUSELAGE, 2).map(
       ([z = 0, width = 0, y = 0, top = 0, bottom = 0, power = 2, belly = 2]) =>
         hoop({ z, y, width, top, bottom, power, belly }, 44),
     ),
     Material.Body,
   );
-  mesh.loft(
+  mesh.fairing(
     [
-      [-9.3, 0.008],
-      [-8.8, 0.012],
-      [-8.45, 0.02],
-    ].map(([z = 0, r = 0]) => hoop({ z, y: -0.24, width: r, top: r }, 8)),
+      [-9.3, 0, -0.24, 0.008, 0.008],
+      [-8.8, 0, -0.24, 0.012, 0.012],
+      [-8.45, 0, -0.24, 0.02, 0.02],
+    ],
     Material.Metal,
   );
   addPilot(mesh, [0, 0.8, -4.75], 0.03);
@@ -247,17 +237,14 @@ export function buildJet(): AircraftMesh {
     engine(mesh, side);
 
     const main = wing(side);
-    const inner = 2.35;
-    const outer = 4.5;
-    const aileron = mesh.hinge({
-      ...hingeLine(main, HINGE, [inner, outer]),
-      angle: ({ roll, pitch }) => -side * roll * 0.35 - pitch * 0.08,
-    });
-    mesh.loft(slab(main, [0, 1], [0.5, inner]), Material.Wing);
-    mesh.loft(slab(main, [0, HINGE], [inner, outer]), Material.Wing);
-    mesh.loft(slab(main, [HINGE + GAP / 6, 1], [inner + GAP, outer - GAP]), Material.Wing, aileron);
-    mesh.loft(slab(main, [0, 1], [outer, 5.2]), Material.Wing);
-    mesh.caster({
+    mesh.foil(
+      main,
+      Material.Wing,
+      0.76,
+      [2.35, 4.5],
+      ({ roll, pitch }) => -side * roll * 0.35 - pitch * 0.08,
+    );
+    mesh.casters.push({
       root: onSurface(main, 0, 1.55),
       span: [side * 3.45, -0.07, 4.6],
       rootChord: 6.25,
@@ -265,31 +252,30 @@ export function buildJet(): AircraftMesh {
     });
 
     // Wingtip rail, with a navigation light at its front.
-    const tip = onSurface(main, 0, 5.2);
+    const [x, y] = onSurface(main, 0, 5.2);
     const rail = [
-      [1.5, 0.012],
-      [1.6, 0.035],
-      [1.85, 0.075],
-      [3.2, 0.075],
-      [3.5, 0.03],
-    ].map(([z = 0, r = 0]) => hoop({ z, x: tip[0], y: tip[1], width: r, top: r }, 10));
-    mesh.loft(rail, (segment) => (segment < 2 ? Material.Light : Material.Wing));
+      [1.5, x, y, 0.012, 0.012],
+      [1.6, x, y, 0.035, 0.035],
+      [1.85, x, y, 0.075, 0.075],
+      [3.2, x, y, 0.075, 0.075],
+      [3.5, x, y, 0.03, 0.03],
+    ];
+    mesh.fairing(rail, (segment) => (segment < 2 ? Material.Light : Material.Wing), { count: 10 });
 
     // The boom carries the fin and the tailplane past the engine.
-    mesh.loft(
+    mesh.fairing(
       refine(
         [
-          [2.6, 1.42, 0.02, 0.03],
-          [3.6, 1.5, 0.15, 0.13],
-          [5.2, 1.52, 0.15, 0.13],
-          [6.2, 1.52, 0.1, 0.07],
-          [6.5, 1.52, 0.03, 0.02],
+          [2.6, side * 1.42, 0.07, 0.02, 0.03],
+          [3.6, side * 1.5, 0.07, 0.15, 0.13],
+          [5.2, side * 1.52, 0.07, 0.15, 0.13],
+          [6.2, side * 1.52, 0.07, 0.1, 0.07],
+          [6.5, side * 1.52, 0.07, 0.03, 0.02],
         ],
         2,
-      ).map(([z = 0, x = 0, width = 0, top = 0]) =>
-        hoop({ z, x: side * x, y: 0.07, width, top, power: 3 }, 14),
       ),
       Material.Body,
+      { count: 14, power: 3 },
     );
 
     const tail = tailplane(side);
@@ -299,40 +285,23 @@ export function buildJet(): AircraftMesh {
       angle: ({ pitch, roll }) => -pitch * 0.3 - side * roll * 0.12,
     });
     mesh.loft(slab(tail, [0, 1], [0.08, 2.05]), Material.Wing, stabilator);
-    mesh.caster({
+    mesh.casters.push({
       root: onSurface(tail, 0, 0),
       span: [side * 2.05, -0.06, 2.15],
       rootChord: 2.5,
       tipChord: 0.62,
     });
 
-    const vertical = fin(side);
-    const [low, high] = [0.35, 2.1];
-    const rudder = mesh.hinge({
-      ...hingeLine(vertical, HINGE, [low, high]),
-      angle: ({ yaw }) => yaw * 0.4,
-    });
-    mesh.loft(slab(vertical, [0, 1], [0, low]), Material.Fin);
-    mesh.loft(slab(vertical, [0, HINGE], [low, high]), Material.Fin);
-    mesh.loft(slab(vertical, [HINGE + GAP / 6, 1], [low + GAP, high - GAP]), Material.Fin, rudder);
-    mesh.loft(slab(vertical, [0, 1], [high, 2.55]), Material.Fin);
-    mesh.caster({
-      root: onSurface(vertical, 0, 0),
-      span: [side * Math.sin(CANT) * 2.55, Math.cos(CANT) * 2.55, 2.65],
-      rootChord: 3.15,
-      tipChord: 1.05,
+    mesh.foil(fin(side), Material.Fin, 0.76, [0.35, 2.1], ({ yaw }) => yaw * 0.4, {
+      reach: [side * Math.sin(CANT) * 2.55, Math.cos(CANT) * 2.55, 2.65],
+      chords: [3.15, 1.05],
     });
   }
 
   mesh.layer(Material.Glass, [0, 0.8, -4.4], () =>
-    mesh.loft(
-      refine(CANOPY, 2).map(([z = 0, y = 0, width = 0, top = 0]) =>
-        hoop({ z, y, width, top, power: 2.1 }, 36),
-      ),
-      Material.Glass,
-    ),
+    mesh.fairing(refine(CANOPY, 2), Material.Glass, { count: 36, power: 2.1 }),
   );
-  mesh.layer(Material.Flame, [0, 0, 9], () => mesh.box(FLAME, Material.Flame));
-  mesh.layer(Material.Vapour, [0, 0.5, 1], () => mesh.box(CONE, Material.Vapour));
+  mesh.layer(Material.Flame, [0, 0, 9], () => mesh.box(FLAME.low, FLAME.high, Material.Flame));
+  mesh.layer(Material.Vapour, [0, 0.5, 1], () => mesh.box(CONE.low, CONE.high, Material.Vapour));
   return mesh.finish();
 }

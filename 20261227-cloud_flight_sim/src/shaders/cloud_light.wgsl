@@ -1,6 +1,8 @@
 // Optical depth from every coarse voxel towards the sun, the zenith and the ground. A slice of
 // the volume is refreshed each frame; the sun and the clouds move slowly enough not to notice.
 
+var volumeOut: texture_storage_3d<rgba16float, write>;
+
 @compute @workgroup_size(8, 8)
 fn lightMain(@builtin(global_invocation_id) id: vec3u) {
   let brick = bricks[id.x / 8u];

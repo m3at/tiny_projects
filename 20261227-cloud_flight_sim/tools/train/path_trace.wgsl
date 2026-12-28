@@ -21,10 +21,10 @@ struct Tally {
   paths: f32,
 }
 
-@group(0) @binding(80) var<uniform> job: Job;
-@group(0) @binding(81) var<storage, read_write> points: array<Point>;
-@group(0) @binding(82) var<storage, read_write> features: array<f32>;
-@group(0) @binding(83) var<storage, read_write> tallies: array<Tally>;
+var<uniform> job: Job;
+var<storage, read_write> points: array<Point>;
+var<storage, read_write> features: array<f32>;
+var<storage, read_write> tallies: array<Tally>;
 
 const MAX_BOUNCES = 400;
 // Past this many bounces the light has forgotten its direction, so the medium is replaced by

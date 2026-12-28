@@ -12,11 +12,10 @@ struct Uniforms {
   pairs: array<Pair, PAIRS>,
   tail: i32,
 }
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
 `;
 
 test('fields lie where WGSL aligns them', () => {
-  const { buffer, set } = uniformData(MODULE, 'uniforms');
+  const { buffer, set } = uniformData(MODULE, 'Uniforms');
   const [floats, integers] = [new Float32Array(buffer), new Int32Array(buffer)];
   set({ scale: 1, offset: [2, 3], axis: [4, 5, 6], time: 7, tail: -8 });
   set({ pairs: [{ size: 9 }, { at: [10, 11, 12], on: 13 }] });
@@ -30,6 +29,6 @@ test('fields lie where WGSL aligns them', () => {
 });
 
 test('mistakes are errors instead of zeros on the GPU', () => {
-  expect(() => uniformData(MODULE, 'uniform')).toThrow('no uniform "uniform"');
-  expect(() => uniformData(MODULE, 'uniforms').set({ scales: 1 })).toThrow('no field "scales"');
+  expect(() => uniformData(MODULE, 'Uniform')).toThrow('no layout for the WGSL type "Uniform"');
+  expect(() => uniformData(MODULE, 'Uniforms').set({ scales: 1 })).toThrow('no field "scales"');
 });

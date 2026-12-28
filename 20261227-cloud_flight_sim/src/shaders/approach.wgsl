@@ -10,7 +10,7 @@ fn approachLand(@builtin(position) position: vec4f) -> @location(0) vec4f {
 }
 
 // See terrain_generate.wgsl.
-@group(0) @binding(49) var<storage, read> summits: array<u32>;
+var<storage, read> summits: array<u32>;
 
 /// How far a sphere around `p` may reach up to which nothing rises as high as it is, which gets rays past
 /// towers: from the slope at their foot alone they would be in reach of far higher ones.

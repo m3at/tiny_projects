@@ -75,6 +75,10 @@ export function read(
     /** The surface is seconds away, and nobody but the pilot will do anything about it. */
     pullUp: !assist && climb < -5 && height / -climb < 3.5,
     time: craft.time,
+    /** Share of the tanks that is full, what flows in per second, and how deep the hull is in the water. */
+    tank: craft.tank,
+    flow: craft.flow,
+    immersion: craft.immersion,
     axes,
     side,
     /** In the view. */

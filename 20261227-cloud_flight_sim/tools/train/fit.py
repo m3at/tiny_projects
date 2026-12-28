@@ -15,24 +15,43 @@ ROOT = Path(__file__).resolve().parents[2]
 FEATURES = 24
 
 
+def whole(numbers: torch.Tensor, unit: float) -> torch.Tensor:
+    """Rounds to multiples of a unit, as src/model/network.ts reads them, but lets gradients pass."""
+    return numbers + ((numbers / unit).round() * unit - numbers).detach()
+
+
 class Scattering(torch.nn.Module):
     """Must match networkWgsl: squared-ReLU hidden layers and squared outputs."""
 
     def __init__(self, mean: torch.Tensor, scale: torch.Tensor, hidden: int):
         super().__init__()
-        self.register_buffer("mean", mean)
-        self.register_buffer("scale", scale)
+        self.register_buffer("scale", whole(scale, 1 / 4))
+        self.register_buffer("centre", mean * self.scale)
+        self.rounded = False
         sizes = [FEATURES, hidden, hidden, 2]
         self.layers = torch.nn.ModuleList(
             torch.nn.Linear(a, b) for a, b in zip(sizes, sizes[1:])
         )
         torch.nn.init.constant_(self.layers[-1].bias, 0.4)
 
+    def parts(self) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """Weights and biases. That of the first layer centres the inputs, too, which helps the training."""
+        parts = []
+        for i, layer in enumerate(self.layers):
+            weight, bias = layer.weight, layer.bias
+            if self.rounded:
+                weight = whole(weight, 1 / 64)
+            if i == 0:
+                bias = bias - weight @ self.centre
+            parts.append((weight, whole(bias, 1 / 64) if self.rounded else bias))
+        return parts
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = (x - self.mean) * self.scale
-        for layer in self.layers[:-1]:
-            x = torch.relu(layer(x)).square()
-        return self.layers[-1](x).square()
+        x = x * self.scale
+        *hidden, (weight, bias) = self.parts()
+        for w, b in hidden:
+            x = torch.relu(x @ w.T + b).square()
+        return (x @ weight.T + bias).square()
 
 
 def loss_terms(predicted: torch.Tensor, target: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -45,8 +64,8 @@ def loss_terms(predicted: torch.Tensor, target: torch.Tensor) -> tuple[torch.Ten
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--steps", type=int, default=8_000)
-    parser.add_argument("--hidden", type=int, default=16)
+    parser.add_argument("--steps", type=int, default=40_000)
+    parser.add_argument("--hidden", type=int, default=12)
     parser.add_argument("--out", type=Path, default=ROOT / "src/model/weights.json")
     args = parser.parse_args()
 
@@ -65,6 +84,7 @@ def main() -> None:
     optimizer = torch.optim.Adam(model.parameters(), lr=4e-3)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 8e-3, total_steps=args.steps)
     for step in range(args.steps):
+        model.rounded = step > 0.3 * args.steps
         batch = torch.randint(len(x), (4096,))
         sun, sky = loss_terms(model(x[batch]), y[batch])
         optimizer.zero_grad()
@@ -72,7 +92,7 @@ def main() -> None:
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
         schedule.step()
-        if step % 2000 == 0:
+        if step % 10_000 == 0:
             print(f"step {step}: sun {sun.item():.4f}, sky {sky.item():.5f}")
 
     with torch.no_grad():
@@ -83,10 +103,14 @@ def main() -> None:
         rmse = (p - t).square().mean().sqrt()
         print(f"held out {name}: r {correlation:.3f}, rmse {rmse:.4f}, energy {p.mean() / t.mean():.3f}")
 
+    def counted(numbers: torch.Tensor, unit: float) -> list:
+        return (numbers / unit).round().int().tolist()
+
     weights = {
-        "mean": model.mean.tolist(),
-        "scale": model.scale.tolist(),
-        "layers": [{"weights": l.weight.tolist(), "bias": l.bias.tolist()} for l in model.layers],
+        "scale": counted(model.scale, 1 / 4),
+        "layers": [
+            {"weights": counted(w, 1 / 64), "bias": counted(b, 1 / 64)} for w, b in model.parts()
+        ],
     }
     args.out.write_text(json.dumps(weights) + "\n")
     print(f"{sum(p.numel() for p in model.parameters())} parameters written")

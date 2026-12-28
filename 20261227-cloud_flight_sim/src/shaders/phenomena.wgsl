@@ -20,6 +20,8 @@ struct Phenomena {
   // Lightning below the clouds, relative to the camera, and a sphere around it.
   bolt: array<Channel, BOLT_SEGMENTS>,
   boltBound: vec4f,
+  // Kept away from single numbers, as Firefox wants arrays to begin at multiples of 16 bytes.
+  spouts: array<Spout, MAX_SPOUTS>,
   // No rain is closer than this, in metres.
   clear: f32,
   // Nor does any begin above this altitude.
@@ -27,12 +29,6 @@ struct Phenomena {
   shaftCount: u32,
   spoutCount: u32,
   boltCount: u32,
-  // The aircraft, for its shadow.
-  jet: u32,
-  right: vec3f,
-  forward: vec3f,
-  offset: vec3f,
-  spouts: array<Spout, MAX_SPOUTS>,
   // Around the camera: velocity of the drops as seen from there, how far they have come at it, and how
   // much rain and hail there is, 0 to 1.
   fall: vec3f,
@@ -41,7 +37,7 @@ struct Phenomena {
   hail: f32,
 }
 
-@group(0) @binding(72) var<uniform> phenomena: Phenomena;
+var<uniform> phenomena: Phenomena;
 
 // Extinction of the heaviest rain (1/m).
 const RAIN_EXTINCTION = 0.003;
@@ -88,7 +84,7 @@ fn rain(uv: vec2f, dir: vec3f, surface: f32, clouds: f32) -> Layers {
   let shade = mix(ambient.ground, ambient.sky, 0.3) * 0.5;
   let hidden = belowTempest(tempestGloom(vec3f(0.0)));
   // Many hang behind one another below the great storm, and the light there is even.
-  let steps = select(5, 2, frame.tempest.w > 0.0);
+  let steps = select(5, 2, tempestPresence() > 0.0);
   for (var i = 0u; i < phenomena.shaftCount; i++) {
     let shaft = phenomena.shafts[i];
     let origin = -shaft.centre.xz - lag * (shaft.centre.y - frame.altitude);
@@ -112,15 +108,15 @@ fn rain(uv: vec2f, dir: vec3f, surface: f32, clouds: f32) -> Layers {
     let height = frame.altitude + dir.y * sheet;
     let fall = vec3f(q.x + shaft.centre.x, height * 0.06 + frame.time * 0.9, q.y + shaft.centre.z);
     let at = fall + vec3f(frame.cloudCamera.x, 0.0, frame.cloudCamera.y);
-    let broad = textureSampleLevel(shapeTile, linearRepeat, at / 2048.0, 0.0);
-    let fine = textureSampleLevel(shapeTile, linearRepeat, at.zyx / 1024.0, 0.0);
+    let broad = shapeAt(at / 2048.0, 0.0);
+    let fine = shapeAt(at.zyx / 1024.0, 0.0);
     let streaks = mix(1.0, smoothstep(0.25, 0.75, broad.g * 0.65 + fine.a * 0.35) * 1.8, 0.8);
     let flash = flashAt(dir * sheet) * 0.1 + LIGHTNING_COLOR * stormGlow(dir * sheet) * 0.5;
     var glow = shade;
-    if (frame.tempest.w > 0.0) {
+    if (tempestPresence() > 0.0) {
       // Light comes in under the edge of the great storm, and has met grey cloud and white foam on its way.
       glow *= underTempest(tempestGloom(dir * sheet)) / hidden * mix(1.0, 3.0, falloff(300.0, 2500.0, height));
-      glow = mix(glow, luminance(glow) * vec3f(0.77, 1.05, 0.96), 0.8 * frame.tempest.w);
+      glow = mix(glow, luminance(glow) * vec3f(0.77, 1.05, 0.96), 0.8 * tempestPresence());
     }
 
     let haze = airTowards(uv, dir, 0.5 * (t0 + t1));
@@ -134,10 +130,10 @@ fn rain(uv: vec2f, dir: vec3f, surface: f32, clouds: f32) -> Layers {
       // Thinning out at the top keeps the relief of the cloud's base from showing in the rain.
       let density = shaft.density * streaks * edge * mix(0.45, 1.0, drop) * falloff(0.75, 1.0, drop);
       let through = exp(-density * RAIN_EXTINCTION * stride);
-      if (s == 0 || frame.tempest.w == 0.0) {
+      if (s == 0 || tempestPresence() == 0.0) {
         let lit = opticalDepthAt(dir * t);
         let tau = lit.w * textureSampleLevel(lightField, linearRepeat, lit.xyz, 0.0).r;
-        shadow = mix(shadowing(tau), exp(-tau), frame.tempest.w);
+        shadow = mix(shadowing(tau), exp(-tau), tempestPresence());
       }
       let light = (sun * shadow + glow + flash) * haze.a + haze.rgb;
       if (t > clouds) {
@@ -163,7 +159,7 @@ fn bolt(dir: vec3f) -> vec4f {
     let far = dot(s.end, dir);
     let a = s.start - dir * near;
     let b = s.end - dir * far - a;
-    let h = clamp(-dot(a, b) / max(dot(b, b), 1e-3), 0.0, 1.0);
+    let h = saturate(-dot(a, b) / max(dot(b, b), 1e-3));
     let t = mix(near, far, h);
     if (t <= 0.0) { continue; }
     let pixel = t * frame.pixelAngle;
@@ -185,47 +181,17 @@ fn rings(angle: f32, radius: f32) -> vec3f {
   return cos(2.0 * PI * order) * exp(-0.95 * order);
 }
 
-/// Shadow of a rounded part of the aircraft between two points, all relative to its centre.
-fn shadowOf(q: vec3f, a: vec3f, b: vec3f, radius: f32, blur: f32) -> f32 {
-  let ab = (b - a) - frame.light * dot(b - a, frame.light);
-  let aq = q - (a - frame.light * dot(a, frame.light));
-  let d = length(aq - ab * clamp(dot(aq, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0));
-  // A part narrower than the penumbra hides only some of the sun.
-  return falloff(radius - blur, radius + blur, d) * min(1.4 * radius / blur, 1.0);
-}
-
-/// Shadow (0 to 1) of the aircraft at `v` relative to it.
-fn aircraftShadow(v: vec3f) -> f32 {
-  let behind = -dot(v, frame.light);
-  if (behind < 5.0) { return 0.0; }
-  let q = v + frame.light * behind;
-  // Half the penumbra, and some for the depth of the cloud's surface.
-  let blur = 0.5 + 0.0025 * behind;
-  let r = phenomena.right;
-  let f = phenomena.forward;
-  let jet = phenomena.jet == 1u;
-  let nose = select(3.2, 7.5, jet);
-  let wing = select(vec3f(0.3, 5.0, 1.0), vec3f(1.0, 4.6, 1.5), jet);
-  let sweep = f * select(0.0, 4.5, jet);
-  var dark = shadowOf(q, f * nose, -f * nose, 0.9, blur);
-  dark = max(dark, shadowOf(q, f * wing.x, r * wing.y - sweep, wing.z, blur));
-  dark = max(dark, shadowOf(q, f * wing.x, -r * wing.y - sweep, wing.z, blur));
-  return max(dark, shadowOf(q, r * 2.2 - f * nose, -r * 2.2 - f * nose, 0.45, blur));
-}
-
 /// What droplets and the aircraft do to the light of a cloud at `distance`: a factor to its colour.
 fn cloudOptics(dir: vec3f, distance: f32, transmittance: f32) -> vec3f {
-  let v = dir * distance - phenomena.offset;
-  let mu = dot(normalize(v), frame.light);
-  if (abs(mu + 0.13) < 0.58) { return vec3f(1.0); }
-  let angle = antisolarAngle(normalize(v));
+  let angle = antisolarAngle(normalize(dir * distance - aircraft.parts[0][3].xyz));
   let near = exp(-distance / 12000.0) * smoothstep(30.0, 200.0, distance);
   if (angle < 14.0) {
-    let lit = opticalDepthAt(phenomena.offset);
+    let lit = opticalDepthAt(vec3f(0.0));
     let sun = exp(-lit.w * textureSampleLevel(lightField, linearRepeat, lit.xyz, 0.0).r);
     // The shadow takes up the middle.
     let glory = 1.0 + 0.6 * sun * near * rings(angle, 3.4) * smoothstep(0.3, 1.6, angle);
-    return glory * (1.0 - 0.7 * sun * near * aircraftShadow(v) * falloff(6.0, 14.0, angle));
+    // Far away the aircraft hides little of the sun.
+    return glory * mix(1.0, aircraftShade(dir * distance, frame.light, 0.3), 0.8 * sun * near * exp(-distance / 1500.0));
   }
   if (angle < 44.0) {
     let band = (angle - vec3f(39.6, 38.9, 38.0)) / 2.2;

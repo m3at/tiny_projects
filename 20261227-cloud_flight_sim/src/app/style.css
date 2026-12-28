@@ -84,8 +84,8 @@ dt {
   );
   transition: opacity 0.3s;
 
-  /* An instrument panel behind the text is dark enough. */
-  .on-panel & {
+  /* An instrument panel is dark enough while there is only the menu's name on it. */
+  .on-panel &:not(:has(+ #line > :is(#say:not(:empty), #hints:not(.away)))) {
     opacity: 0;
   }
 }
@@ -117,6 +117,13 @@ dt {
 
 #say {
   font-weight: 600;
+
+  /* On a line of its own, above the readings. */
+  @media (width < 700px) {
+    position: absolute;
+    bottom: 100%;
+    white-space: normal;
+  }
 }
 
 #hints {

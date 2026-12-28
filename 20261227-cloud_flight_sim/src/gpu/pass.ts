@@ -1,3 +1,4 @@
+import { createMemory } from './memory.ts';
 import { type Binding, shake } from './reflect.ts';
 
 /** Bindable resources, keyed by the WGSL variable name they bind to. */
@@ -15,6 +16,20 @@ export async function pipelinesReady(device: GPUDevice) {
   requested.delete(device);
   await Promise.all(own ?? []);
 }
+
+/** Resolves to `pipelines`, which have just been requested, once they have compiled. */
+export async function compiled<T>(device: GPUDevice, pipelines: T) {
+  await pipelinesReady(device);
+  return pipelines;
+}
+
+/** Attachments of a pass that draws whole images anew. */
+export const drawingTo = (
+  views: readonly GPUTextureView[],
+  clearValue?: GPUColor,
+): GPURenderPassDescriptor => ({
+  colorAttachments: views.map((view) => ({ view, clearValue, loadOp: 'clear', storeOp: 'store' })),
+});
 
 /**
  * A pipeline that compiles in the background, together with its bind groups. Bindings are resolved
@@ -136,7 +151,7 @@ export function computeKernels<Name extends string>(
   const cases = names.map((name, i) => `case ${i}u: { ${name}(id); }`).join('\n');
   const joined = shake(
     `${source.replace(KERNEL, 'fn $1(')}
-    @group(0) @binding(200) var<uniform> chosenKernel: u32;
+    var<uniform> chosenKernel: u32;
     @compute @workgroup_size(8, 8) fn runKernel(@builtin(global_invocation_id) id: vec3u) {
       switch chosenKernel { ${cases} default: {} }
     }`,
@@ -148,15 +163,10 @@ export function computeKernels<Name extends string>(
   );
   return Object.fromEntries(
     names.map((name, i) => {
-      const buffer = device.createBuffer({
-        size: 4,
-        usage: GPUBufferUsage.UNIFORM,
-        mappedAtCreation: true,
-      });
-      new Uint32Array(buffer.getMappedRange()).set([i]);
-      buffer.unmap();
+      const chosenKernel = createMemory(device, 4, GPUBufferUsage.UNIFORM);
+      device.queue.writeBuffer(chosenKernel.buffer, 0, new Uint32Array([i]));
       const { bindings } = joined;
-      const shared = { bindings, pipeline, fixed: { ...fixed, chosenKernel: { buffer } } };
+      const shared = { bindings, pipeline, fixed: { ...fixed, chosenKernel } };
       return [name, new ComputeKernel(device, source, name, shared)];
     }),
   ) as Record<Name, ComputeKernel>;
@@ -173,10 +183,13 @@ export type RasterOptions = {
 };
 
 export class RasterPipeline {
+  /** The entry point that colours its pixels. */
+  readonly fragment: string;
   readonly #program: Program<GPURenderPipeline>;
 
   constructor(device: GPUDevice, source: string, options: RasterOptions) {
     const { vertex = 'fullscreen', fragment, targets, buffers, ...state } = options;
+    this.fragment = fragment;
     const [v, f] = [shake(source, vertex), shake(source, fragment)];
     const stage = (entryPoint: string, { code }: { code: string }) => ({
       module: device.createShaderModule({ code, label: entryPoint }),

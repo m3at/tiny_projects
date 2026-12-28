@@ -10,6 +10,13 @@ export type Voyage = Omit<Prop, 'x' | 'y' | 'z'> & {
   speed: number;
 };
 
+/** The point `distance` metres from another in a compass direction. */
+export const towards = (from: { x: number; z: number }, bearing: number, distance: number) =>
+  [from.x + Math.sin(bearing) * distance, from.z - Math.cos(bearing) * distance] as [
+    number,
+    number,
+  ];
+
 /** World position and compass heading at a time in seconds. */
 export function voyageAt({ centre, size: [a, b], bearing, speed, random }: Voyage, time: number) {
   // Close enough to an even speed on ellipses this round.

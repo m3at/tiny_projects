@@ -9,17 +9,17 @@ const AURORA = 0.12;
 export class RareSights {
   noctilucent = false;
   aurora = false;
-  #decided = false;
+  decided = false;
 
   /** Their strengths. */
   uniforms(sun: Vec3): [number, number] {
     const height = sun[1];
     if (height > 0) {
-      this.#decided = false;
+      this.decided = false;
       return [0, 0];
     }
-    if (!this.#decided) {
-      this.#decided = true;
+    if (!this.decided) {
+      this.decided = true;
       this.noctilucent = Math.random() < NOCTILUCENT;
       this.aurora = Math.random() < AURORA;
     }
@@ -27,12 +27,5 @@ export class RareSights {
       this.noctilucent ? ramp(-0.06, -0.12, height) : 0,
       this.aurora ? ramp(-0.12, -0.22, height) : 0,
     ];
-  }
-
-  /** Settles what the present night has. */
-  show(noctilucent: boolean, aurora: boolean) {
-    this.#decided = true;
-    this.noctilucent = noctilucent;
-    this.aurora = aurora;
   }
 }

@@ -1,8 +1,8 @@
 // Bakes the two tiling displacement volumes that turn smooth cloud envelopes into cauliflower.
 
-@group(0) @binding(20) var shapeOut: texture_storage_3d<rgba8unorm, write>;
-@group(0) @binding(21) var detailOut: texture_storage_3d<rgba8unorm, write>;
-@group(0) @binding(22) var tileFrom: texture_3d<f32>;
+var shapeOut: texture_storage_3d<rgba8unorm, write>;
+var detailOut: texture_storage_3d<rgba8unorm, write>;
+var tileFrom: texture_3d<f32>;
 
 const NOISE_SIZE = 128.0;
 
@@ -52,8 +52,8 @@ fn perlin(uvw: vec3f, period: i32, seed: i32) -> f32 {
 }
 
 fn perlinFbm(uvw: vec3f, period: i32, seed: i32) -> f32 {
-  return clamp(0.5 + 0.9 * (perlin(uvw, period, seed) + 0.5 * perlin(uvw, period * 2, seed + 1) +
-    0.25 * perlin(uvw, period * 4, seed + 2)), 0.0, 1.0);
+  return saturate(0.5 + 0.9 * (perlin(uvw, period, seed) + 0.5 * perlin(uvw, period * 2, seed + 1) +
+    0.25 * perlin(uvw, period * 4, seed + 2)));
 }
 
 /// Rounded bumps separated by creases: each worley cell contributes a dome.
@@ -66,7 +66,7 @@ fn billows(uvw: vec3f, period: i32, seed: i32, octaves: i32) -> f32 {
     weight += amplitude;
     amplitude *= 0.55;
   }
-  return clamp((sum / weight - 0.35) / 0.65, 0.0, 1.0);
+  return saturate((sum / weight - 0.35) / 0.65);
 }
 
 fn warp(uvw: vec3f, period: i32, seed: i32) -> vec3f {

@@ -1,7 +1,6 @@
 /** The ash plume of the nearest volcano: when there is one to see, and the pass that draws it. */
 
-import { pipelinesReady, RasterPipeline, type Resources } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import { compiled, RasterPipeline } from '../gpu/pass.ts';
 import type { Vec3 } from '../linear/vec3.ts';
 import * as vec3 from '../linear/vec3.ts';
 import { clamp } from '../math.ts';
@@ -51,7 +50,8 @@ export function airIn(downwind: number, aside: number, above: number, wind: numb
 
 export class AshPlume {
   readonly #device: GPUDevice;
-  #march?: RasterPipeline;
+  /** Lays the plume over the clouds. */
+  march?: RasterPipeline;
   /** The nearest volcano. */
   volcano?: Island;
   /** How dense its plume is, from 0 to 1. */
@@ -64,12 +64,13 @@ export class AshPlume {
 
   /** For all but the first image. */
   async compile() {
-    const march = new RasterPipeline(this.#device, ashShader, {
-      fragment: 'marchAsh',
-      targets: ['rgba16float', 'r32float'],
-    });
-    await pipelinesReady(this.#device);
-    this.#march = march;
+    this.march = await compiled(
+      this.#device,
+      new RasterPipeline(this.#device, ashShader, {
+        fragment: 'marchAsh',
+        targets: ['rgba16float', 'r32float'],
+      }),
+    );
   }
 
   /** `calm` is 0 where the great storm leaves nothing of a plume. */
@@ -77,7 +78,7 @@ export class AshPlume {
     this.#wind = wind;
     const found = nearestIsland(camera, ({ kind }) => kind === 'volcano', FADE);
     this.volcano = found?.island;
-    this.strength = this.#march && found ? found.presence * calm : 0;
+    this.strength = this.march && found ? found.presence * calm : 0;
   }
 
   /** What it does to the air at a world position. */
@@ -112,14 +113,5 @@ export class AshPlume {
       if (distance < radius) return true;
       return vec3.angle(offset, forward) < corner + Math.asin(radius / distance);
     });
-  }
-
-  draw(encoder: GPUCommandEncoder, to: GPUTextureView[], resources: Resources, profiler: Profiler) {
-    const pass = encoder.beginRenderPass({
-      colorAttachments: to.map((view) => ({ view, loadOp: 'clear', storeOp: 'store' })),
-      ...profiler.mark('ash'),
-    });
-    this.#march?.blit(pass, resources);
-    pass.end();
   }
 }

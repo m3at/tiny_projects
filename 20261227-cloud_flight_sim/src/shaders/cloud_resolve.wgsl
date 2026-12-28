@@ -1,14 +1,13 @@
 // Temporal upscaling of the cloud buffer: accumulates jittered low-resolution frames into a
 // full-resolution history, reprojected by cloud distance and wind.
 
-@group(0) @binding(40) var surfaceDistance: texture_2d<f32>;
-@group(0) @binding(42) var cloudColor: texture_2d<f32>;
-@group(0) @binding(43) var cloudDistance: texture_2d<f32>;
-@group(0) @binding(44) var cloudHistory: texture_2d<f32>;
+var cloudColor: texture_2d<f32>;
+var cloudDistance: texture_2d<f32>;
+var cloudHistory: texture_2d<f32>;
 
 @fragment
 fn resolveClouds(in: FullscreenVarying) -> CloudLayer {
-  let position = in.uv * frame.cloudSize - 0.5 - frame.cloudJitter;
+  let position = in.uv * frame.cloudSize - 0.5 - frame.jitter;
   let base = vec2i(round(position));
   let limit = vec2i(frame.cloudSize) - 1;
 
@@ -44,9 +43,7 @@ fn resolveClouds(in: FullscreenVarying) -> CloudLayer {
     let at = clamp(texel, vec2i(0), limit);
     let s = textureLoad(cloudColor, at, 0);
     if (s.a < 0.98) { continue; }
-    let seen = (vec2f(at) + 0.5 + frame.cloudJitter) / frame.cloudSize;
-    let surface = textureLoad(surfaceDistance, vec2u(clamp(seen, vec2f(0.0), vec2f(0.9999)) * frame.size), 0).r;
-    if (surface > 0.9 * closest) { continue; }
+    if (surfaceAt((vec2f(at) + 0.5 + frame.jitter) / frame.cloudSize) > 0.9 * closest) { continue; }
     let offset = vec2f(texel) - position;
     let w = exp(-2.6 * dot(offset, offset));
     current -= s * w;

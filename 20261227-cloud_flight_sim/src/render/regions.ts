@@ -96,28 +96,18 @@ export function partition(regions: Region[], width: number, height: number) {
     Math.ceil(right * width),
     Math.ceil(bottom * height),
   ]) as Region[];
-  const cuts = (k: number, end: number) =>
-    [...new Set([0, end, ...pixels.flatMap((p) => [p[k], p[k + 2]] as number[])])].sort(
-      (a, b) => a - b,
-    );
-  const columns = cuts(0, width);
-  const parts: { within: boolean; at: Region }[] = [];
-  const rows = cuts(1, height);
-  rows.slice(1).forEach((bottom, i) => {
-    const top = rows[i] as number;
-    let last: (typeof parts)[number] | undefined;
-    columns.slice(1).forEach((right, j) => {
-      const left = columns[j] as number;
-      const within = pixels.some(
+  /** The stretches between the edges of all regions, across or down the image. */
+  const cuts = (axis: number, end: number) => {
+    const edges = [0, end, ...pixels.flatMap((p) => [p[axis] as number, p[axis + 2] as number])];
+    const sorted = [...new Set(edges)].sort((a, b) => a - b);
+    return sorted.slice(1).map((to, i) => [sorted[i] as number, to] as const);
+  };
+  return cuts(1, height).flatMap(([top, bottom]) =>
+    cuts(0, width).map(([left, right]) => ({
+      within: pixels.some(
         ([x0, y0, x1, y1]) => left >= x0 && right <= x1 && top >= y0 && bottom <= y1,
-      );
-      if (last?.within === within) {
-        last.at[2] = right;
-      } else {
-        last = { within, at: [left, top, right, bottom] };
-        parts.push(last);
-      }
-    });
-  });
-  return parts;
+      ),
+      at: [left, top, right, bottom] as Region,
+    })),
+  );
 }

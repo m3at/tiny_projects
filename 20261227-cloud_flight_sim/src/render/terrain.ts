@@ -1,5 +1,6 @@
-import { ComputeKernel, pipelinesReady, type Resources } from '../gpu/pass.ts';
-import type { Profiler } from '../gpu/profiler.ts';
+import { createMemory, createStorageTexture, createVolume, mipsOf } from '../gpu/memory.ts';
+import { ComputeKernel, compiled, type Resources } from '../gpu/pass.ts';
+import type { Recorder } from '../gpu/recorder.ts';
 import { landTilesShader, terrainGenerateShader } from '../shaders/index.ts';
 import { BRICKS_PER_LEVEL, BrickBuffer, brickSlot, Clipmap, SIDE } from './clipmap.ts';
 import type { LayerKernels, VolumeKernels } from './resources.ts';
@@ -45,53 +46,30 @@ export class Terrain {
     this.#kernels = { ...kernels, bakeArches: volumes.bakeArches };
     this.#generate = new ComputeKernel(device, terrainGenerateShader, 'generateTerrain');
     this.#bricks = new BrickBuffer(device, LEVELS);
-    const layers = (label: string, format: GPUTextureFormat) =>
-      device.createTexture({
-        label,
-        size: [SIZE, SIZE, LEVELS],
-        format,
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-      });
-    const field = layers('terrain', 'rgba16float');
-    const cover = layers('terrain cover', 'rgba8unorm').createView({ dimension: '2d-array' });
+    const size = [SIZE, SIZE, LEVELS];
+    const field = createStorageTexture(device, size);
+    const all = { dimension: '2d-array' } as const;
+    const cover = createStorageTexture(device, size, { format: 'rgba8unorm' }).createView(all);
     this.#levels = Array.from({ length: LEVELS }, (_, baseArrayLayer) =>
-      field.createView({ dimension: '2d-array', baseArrayLayer, arrayLayerCount: 1 }),
+      field.createView({ ...all, baseArrayLayer, arrayLayerCount: 1 }),
     );
-    const raw = device.createBuffer({
-      label: 'terrain raw',
-      size: BRICKS_PER_LEVEL * RAW ** 2 * 4,
-      usage: GPUBufferUsage.STORAGE,
-    });
-    this.#summits = device.createBuffer({
-      label: 'summits',
-      size: LEVELS * SUMMITS ** 2 * 4,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
-    const summits = { buffer: this.#summits };
-    this.#outputs = { raw: { buffer: raw }, coverOut: cover, summits };
+    const { STORAGE } = GPUBufferUsage;
+    const raw = createMemory(device, BRICKS_PER_LEVEL * RAW ** 2 * 4, STORAGE);
+    const summits = createMemory(device, LEVELS * SUMMITS ** 2 * 4, STORAGE);
+    this.#summits = summits.buffer;
+    this.#outputs = { raw, coverOut: cover, summits };
     this.survey = new Survey(device, this.#generate, { coverOut: cover });
-    this.#tiles = device.createTexture({
-      label: 'land tiles',
-      size: [TILE, TILE, TILE_LAYERS],
+    this.#tiles = createStorageTexture(device, [TILE, TILE, TILE_LAYERS], {
       format: 'rgba8unorm',
       mipLevelCount: TILE_MIPS,
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
     });
-    this.#arches = device
-      .createTexture({
-        label: 'arches',
-        size: [...ARCH_FIELD],
-        dimension: '3d',
-        format: 'rgba16float',
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-      })
-      .createView();
+    this.#arches = createVolume(device, ARCH_FIELD);
     this.views = {
       summits,
       archField: this.#arches,
-      terrainField: field.createView({ dimension: '2d-array' }),
+      terrainField: field.createView(all),
       terrainCover: cover,
-      groundTile: this.#tiles.createView({ dimension: '2d-array' }),
+      groundTile: this.#tiles.createView(all),
     };
   }
 
@@ -100,11 +78,11 @@ export class Terrain {
    * because the first image can do without.
    */
   async compile(globals: Resources) {
-    const bake = new ComputeKernel(this.#device, landTilesShader, 'bakeGround');
-    await pipelinesReady(this.#device);
-    const mips = Array.from({ length: TILE_MIPS }, (_, baseMipLevel) =>
-      this.#tiles.createView({ dimension: '2d-array', baseMipLevel, mipLevelCount: 1 }),
+    const bake = await compiled(
+      this.#device,
+      new ComputeKernel(this.#device, landTilesShader, 'bakeGround'),
     );
+    const mips = mipsOf(this.#tiles);
     const encoder = this.#device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     mips.forEach((groundOut, level) => {
@@ -129,17 +107,10 @@ export class Terrain {
     this.#device.queue.submit([encoder.finish()]);
   }
 
-  update(
-    encoder: GPUCommandEncoder,
-    globals: Resources,
-    x: number,
-    z: number,
-    profiler: Profiler,
-    flush: boolean,
-  ) {
+  update(recorder: Recorder, globals: Resources, x: number, z: number, flush: boolean) {
     const batches = this.#clipmap.advance(x, z, flush ? BRICKS_PER_LEVEL : BRICKS_PER_FRAME);
     if (batches.every((batch) => batch.length === 0)) return;
-    const pass = encoder.beginComputePass(profiler.mark('terrain bricks'));
+    const pass = recorder.compute('generateTerrain');
     const visits: (() => void)[] = [];
     batches.forEach((batch, level) => {
       for (const brick of batch) {

@@ -3,10 +3,11 @@ export type Binding = { name: string; binding: number; type: string };
 
 type Declaration = { source: string; name: string; uses: string[]; bound?: Binding };
 
-/** Splits a module into its top-level declarations. */
+/** Splits a module into its top-level declarations, and numbers the resources among them. */
 function declarations(source: string): Declaration[] {
   const found: Declaration[] = [];
   const code = source.replace(/\/\/.*$/gm, '');
+  let bindings = 0;
   let start = 0;
   let depth = 0;
   for (const { 0: mark, index } of code.matchAll(/[{};]/g)) {
@@ -18,15 +19,16 @@ function declarations(source: string): Declaration[] {
     const [, name] =
       text.match(/\b(?:(?:fn|struct|alias|const|override|var)\s|var<[^>]*>)\s*(\w+)/) ?? [];
     if (!name) continue;
-    const [, binding, space = '', type] =
-      text.match(/@binding\((\d+)\)\s*var(<[^>]*>)?\s*\w+\s*:\s*([^;]+)/) ?? [];
+    const [, space = '', type] =
+      text.match(/^var(<(?:uniform|storage)[^>]*>)?\s*\w+\s*:\s*([^;]+)/) ?? [];
+    const bound = type ? { name, binding: bindings++, type: space + type } : undefined;
     // Struct members may share their name with a function; only their types are references.
     const body = text.startsWith('struct') ? text.replace(/\w+\s*:/g, '') : text;
     found.push({
-      source: text,
+      source: bound ? `@group(0) @binding(${bound.binding}) ${text}` : text,
       name,
       uses: body.match(/(?<![\w.])[A-Za-z_]\w*/g) ?? [],
-      ...(binding && { bound: { name, binding: Number(binding), type: `${space}${type}` } }),
+      ...(bound && { bound }),
     });
   }
   return found;
