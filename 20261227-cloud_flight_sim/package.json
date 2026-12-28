@@ -1,0 +1,27 @@
+{
+  "name": "cloud-flight-sim",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "check": "tsc && biome check . && vitest run",
+    "format": "biome check --write .",
+    "test": "vitest",
+    "shot": "node tools/shot.ts",
+    "tour": "node tools/tour.ts",
+    "train": "node --import ./tools/raw-loader.ts tools/train/dataset.ts && uv run tools/train/fit.py"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^26.6.12",
+    "@webgpu/types": "^0.1.74",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "webgpu": "^0.6.2"
+  }
+}

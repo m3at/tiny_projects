@@ -1,0 +1,80 @@
+const CAPACITY = 64;
+/** Caps one-off work in the averages. */
+const OUTLIER_MS = 12;
+
+/** Per-pass GPU timings via timestamp queries, smoothed over time. No-op when unsupported. */
+export class Profiler {
+  readonly timings = new Map<string, number>();
+  /** Leaves out frames that are not like others, such as the first after a camera cut. */
+  paused = false;
+  readonly #device: GPUDevice;
+  readonly #queries?: GPUQuerySet;
+  readonly #resolve?: GPUBuffer;
+  readonly #pool: GPUBuffer[] = [];
+  #labels: string[] = [];
+
+  constructor(device: GPUDevice) {
+    this.#device = device;
+    if (!device.features.has('timestamp-query')) return;
+    this.#queries = device.createQuerySet({ type: 'timestamp', count: CAPACITY * 2 });
+    this.#resolve = device.createBuffer({
+      size: CAPACITY * 16,
+      usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+    });
+  }
+
+  /** GPU time per frame in milliseconds. */
+  total() {
+    return [...this.timings.values()].reduce((a, b) => a + b, 0);
+  }
+
+  /** Timestamp writes to spread into a pass descriptor. */
+  mark(label: string): { timestampWrites?: GPUComputePassTimestampWrites } {
+    if (!this.#queries || this.paused || this.#labels.length >= CAPACITY) return {};
+    const i = this.#labels.push(label) - 1;
+    return {
+      timestampWrites: {
+        querySet: this.#queries,
+        beginningOfPassWriteIndex: i * 2,
+        endOfPassWriteIndex: i * 2 + 1,
+      },
+    };
+  }
+
+  /** Records the query readback; call the returned function after submitting. */
+  resolve(encoder: GPUCommandEncoder): () => void {
+    const labels = this.#labels;
+    this.#labels = [];
+    if (!this.#queries || !this.#resolve || labels.length === 0) return () => {};
+    const readback =
+      this.#pool.pop() ??
+      this.#device.createBuffer({
+        size: CAPACITY * 16,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+    encoder.resolveQuerySet(this.#queries, 0, labels.length * 2, this.#resolve, 0);
+    encoder.copyBufferToBuffer(this.#resolve, 0, readback, 0, labels.length * 16);
+    return () => {
+      void readback.mapAsync(GPUMapMode.READ).then(() => {
+        const t = new BigInt64Array(readback.getMappedRange());
+        const frame = new Map<string, number>();
+        // Apple GPUs overlap passes, so charge each one only for the time it adds to the frame.
+        let frontier = t[0] ?? 0n;
+        labels.forEach((label, i) => {
+          const begin = t[i * 2] ?? 0n;
+          const end = t[i * 2 + 1] ?? 0n;
+          const ms = Number(end - (begin > frontier ? begin : frontier)) / 1e6;
+          frame.set(label, (frame.get(label) ?? 0) + Math.max(ms, 0));
+          if (end > frontier) frontier = end;
+        });
+        // Passes that only run now and then count as free in the frames without them.
+        for (const label of new Set([...this.timings.keys(), ...frame.keys()])) {
+          const ms = Math.min(frame.get(label) ?? 0, OUTLIER_MS);
+          this.timings.set(label, (this.timings.get(label) ?? ms) * 0.95 + ms * 0.05);
+        }
+        readback.unmap();
+        this.#pool.push(readback);
+      });
+    };
+  }
+}

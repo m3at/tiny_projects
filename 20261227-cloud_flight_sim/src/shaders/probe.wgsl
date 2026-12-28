@@ -1,0 +1,82 @@
+// Reads back what the simulation needs to know about the world around the aircraft.
+
+struct ProbeAt {
+  position: vec3f,
+  // Of the aircraft, in m/s.
+  velocity: vec3f,
+  // Acceleration in m/s² that its hardest turns and pull-ups reach.
+  agility: f32,
+}
+
+// How far ahead to look for rising land, in seconds, and the height to clear it by, in metres.
+const OUTLOOK = 7.0;
+const OUTLOOK_STEPS = 24;
+const MARGIN = 45.0;
+// The same for the last way out of a valley, the turns to try, and seconds to react.
+const DETOUR = 4.0;
+const DETOUR_MARGIN = 25.0;
+const TURNS = 7;
+const REACTION = 0.6;
+// Seconds before the rock around an arch at which a pilot has to be on the way through, and before its
+// surroundings from which on it is too late to climb over it instead.
+const ALIGNED = 3.0;
+const COMMITTED = 1.0;
+
+@group(0) @binding(90) var<uniform> probeAt: ProbeAt;
+@group(0) @binding(91) var<storage, read_write> probeOut: vec4f;
+
+/// `room` for `landAt` ahead: a pilot can still correct a path that would hit the rock of an arch by a few
+/// metres, and a hard pull-up would end in its roof once it is close.
+fn archRoom() -> f32 {
+  return select(-15.0, -1e3, archAhead(probeAt.position + probeAt.velocity * COMMITTED, vec3f(0.0)) >= 0);
+}
+
+/// Slope of the climb that clears the land in the easiest of several turns. Land that a pull-up could
+/// still clear if it started later does not count.
+fn detourSlope() -> f32 {
+  let p = probeAt.position;
+  let speed = max(length(probeAt.velocity.xz), 1.0);
+  let radius = speed * speed / probeAt.agility;
+  let stretch = speed * DETOUR / f32(OUTLOOK_STEPS);
+  let room = archRoom();
+  var easiest = 100.0;
+  for (var i = 0; i < TURNS; i++) {
+    let bend = (f32(i) / f32(TURNS - 1) * 2.0 - 1.0) * stretch / radius;
+    let turn = mat2x2f(cos(bend), sin(bend), -sin(bend), cos(bend));
+    var heading = probeAt.velocity.xz / speed;
+    var q = p;
+    var slope = -100.0;
+    for (var j = 1; j <= OUTLOOK_STEPS; j++) {
+      q += vec3f(heading.x, probeAt.velocity.y / speed, heading.y) * stretch;
+      heading = turn * heading;
+      let height = landAt(q, room);
+      let above = height + DETOUR_MARGIN - altitudeAt(p);
+      let travelled = stretch * f32(j);
+      if (height > 0.0 && above > 0.0 && travelled < speed * REACTION + sqrt(2.0 * radius * above)) {
+        slope = max(slope, above / travelled);
+      }
+    }
+    easiest = min(easiest, slope);
+  }
+  return easiest;
+}
+
+@compute @workgroup_size(1)
+fn probeMain() {
+  let p = probeAt.position;
+  let cloudAt = clipAt(toCloudSpace(p), clipLevel(p, 0.0));
+  let room = archRoom();
+  var rise = -100.0;
+  for (var i = 1; i <= OUTLOOK_STEPS; i++) {
+    let time = OUTLOOK * f32(i) / f32(OUTLOOK_STEPS);
+    let step = probeAt.velocity * time;
+    let height = landAt(p + step, room);
+    if (height > 0.0 && (time < ALIGNED || archAhead(p + step, vec3f(0.0)) < 0)) {
+      rise = max(rise, (height + MARGIN - altitudeAt(p)) / max(length(step.xz), 1.0));
+    }
+  }
+  probeOut = vec4f(
+    landAt(p, 1.0),
+    textureSampleLevel(clipField, linearRepeat, cloudAt, 0.0).g,
+    rise, detourSlope());
+}

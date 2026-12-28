@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Fly through a sky of simulated clouds, in your browser." />
+    <title>Cloud Flight</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%233a78b8'/><path d='M9 22a5 5 0 0 1-.4-10A7.500 7.500 0 0 1 23 13.500 4.300 4.300 0 0 1 23 22z' fill='white'/></svg>" />
+    <link rel="stylesheet" href="/src/app/style.css" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Flight view"></canvas>
+
+    <div id="shade"></div>
+    <div id="line">
+      <output id="speed" aria-live="off"></output>
+      <output id="altitude" aria-live="off"></output>
+      <p id="say" role="status"></p>
+      <dl id="hints"></dl>
+    </div>
+
+    <form id="panel" aria-label="Menu" inert>
+      <div id="rows">
+        <fieldset name="aircraft"><legend>Aircraft</legend></fieldset>
+        <fieldset name="assist"><legend>Assist</legend></fieldset>
+        <hr />
+        <fieldset name="weather"><legend>Weather</legend></fieldset>
+        <fieldset><legend>Time</legend><input name="hour" type="range" step="0.05" aria-label="Time" /><output id="time"></output></fieldset>
+        <fieldset name="clock"><legend>Clock</legend></fieldset>
+        <hr />
+        <fieldset name="sound"><legend>Sound</legend></fieldset>
+        <fieldset name="detail"><legend>Detail</legend></fieldset>
+        <dl id="keys"></dl>
+        <details id="missing">
+          <summary>Wired controller not responding?</summary>
+          <p>macOS hides wired Xbox One controllers from Firefox. Run this in Terminal, then quit and reopen Firefox:</p>
+          <code>defaults write org.mozilla.firefox GCSyntheticDevice -bool true</code>
+        </details>
+      </div>
+      <p id="stats"></p>
+    </form>
+    <button id="menu" type="button" aria-controls="panel" aria-expanded="false">Menu</button>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
