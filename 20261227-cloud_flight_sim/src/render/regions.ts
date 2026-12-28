@@ -1,8 +1,8 @@
-import { clamp } from '../math.ts';
 /** Where in the image to draw what is rare: arches and volcanoes, whose code slows down every pixel. */
 
 import type { Vec3 } from '../linear/vec3.ts';
 import * as vec3 from '../linear/vec3.ts';
+import { clamp } from '../math.ts';
 import { archesOf, craterOf, type Island, islandsAround } from './islands.ts';
 import type { View } from './renderer.ts';
 

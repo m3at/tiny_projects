@@ -87,12 +87,7 @@ export function drawCockpit(
     viewRight: within(view.right),
     viewUp: within(view.up),
     viewForward: within(view.forward),
-    lamps: [
-      stalled || recovering,
-      pullUp,
-      !assist,
-      model === 'seaplane' ? readings.immersion : readings.tank,
-    ].map(Number),
+    lamps: [stalled || recovering, pullUp, !assist, readings.settled].map(Number),
   };
 }
 

@@ -21,8 +21,8 @@ fn profileDistance(p: vec2f) -> f32 {
     let w = p - a;
     let q = w - e * saturate(dot(w, e) / dot(e, e));
     nearest = min(nearest, dot(q, q));
-    let crossing = vec3<bool>(p.y >= a.y, (p.y < b.y), (e.x * w.y > e.y * w.x));
-    if (all(crossing) || !any(crossing)) { side = -side; }
+    let crossing = select(0, 1, p.y >= a.y) + select(0, 1, p.y < b.y) + select(0, 1, e.x * w.y > e.y * w.x);
+    if (crossing % 3 == 0) { side = -side; }
     b = a;
   }
   return side * sqrt(nearest);

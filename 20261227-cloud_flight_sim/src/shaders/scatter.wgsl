@@ -1,20 +1,13 @@
 // Plants trees on the islands around the camera, and sets what the CPU placed on the ground.
 
 var<storage, read_write> instances: array<Instance>;
-var<storage, read_write> draws: array<Draw>;
+// How many there are of each kind.
+var<storage, read_write> planted: array<atomic<u32>>;
 // Corners of eight by eight cells, and the ring that they belong to; or SETTLE and which sixty-four props.
 var<storage, read> tiles: array<vec4i>;
 var<uniform> clearings: array<vec4f, CLEARINGS>;
 
 var<storage, read_write> props: array<Instance>;
-
-struct Draw {
-  indexCount: u32,
-  instanceCount: atomic<u32>,
-  firstIndex: u32,
-  baseVertex: i32,
-  firstInstance: u32,
-}
 
 const THICKET = 6;
 const RING_REACH = 0.5 * TREE_CELL * f32(RING_CELLS - 8);
@@ -118,12 +111,8 @@ fn plant(tile: vec4i, local: vec3u) {
 }
 
 fn draw(model: u32, tree: Instance) {
-  let count = &draws[model].instanceCount;
-  let slot = atomicAdd(count, 1u);
-  if (slot >= CAPACITY[model]) {
-    atomicSub(count, 1u);
-    return;
-  }
+  let slot = atomicAdd(&planted[model], 1u);
+  if (slot >= CAPACITY[model]) { return; }
   instances[FIRST_INSTANCE[model] + slot] = tree;
 }
 

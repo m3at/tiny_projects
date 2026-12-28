@@ -42,9 +42,9 @@ export function drawTrainer(pen: Pen, readings: Readings) {
   drawPlates(pen, LAMPS);
 
   drawScale(pen, DIALS.speed, { marks: 8, minor: 4, name: 'KM/H', count: (i) => (i % 2 ? '' : i) });
-  drawScale(pen, DIALS.load, { marks: 5, minor: 4, name: 'G', count: (i) => i * 4 - 4 });
+  drawScale(pen, DIALS.load, { marks: 6, minor: 4, name: 'G', count: (i) => i * 4 - 8 });
   drawScale(pen, DIALS.power, { marks: 4, minor: 5, name: 'POWER', count: (i) => (i % 2 ? '' : i * 25) }); // biome-ignore format: a row of dials
-  drawScale(pen, DIALS.climb, { marks: 6, minor: 4, name: 'M/S', count: (i) => Math.abs(i - 3) * 20 }); // biome-ignore format: a row of dials
+  drawScale(pen, DIALS.climb, { marks: 6, minor: 4, name: 'M/S', count: (i) => Math.abs(i - 3) * 40 }); // biome-ignore format: a row of dials
   drawAltimeter(pen, DIALS.altitude, 'M');
   pen.text('X100', beside(DIALS.speed, -0.24), SMALL);
   // Red from 700 km/h.
@@ -58,8 +58,8 @@ export function drawTrainer(pen: Pen, readings: Readings) {
   drawHorizonMark(pen, DIALS.horizon, bank);
   drawBall(pen, [0, -0.16], slip);
   drawHand(pen, DIALS.speed, limit(share(speed / 800)));
-  drawHand(pen, DIALS.load, limit(share((load + 4) / 20)));
-  drawHand(pen, DIALS.climb, limit(share((climb + 60) / 120)));
+  drawHand(pen, DIALS.load, limit(share((load + 8) / 24)));
+  drawHand(pen, DIALS.climb, limit(share((climb + 120) / 240)));
   drawLever(pen, DIALS.power, share(throttle));
   drawHand(pen, DIALS.power, share(power));
   drawAltitude(pen, DIALS.altitude, altitude);

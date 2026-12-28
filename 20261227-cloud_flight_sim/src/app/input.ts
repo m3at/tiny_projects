@@ -5,7 +5,8 @@ import type { Weather } from './settings.ts';
 import { Throttle } from './throttle.ts';
 
 export type Command =
-  'camera' | 'aircraft' | 'assist' | 'pause' | 'hide' | 'panel' | 'recentre' | 'close' | Weather;
+  | ('camera' | 'aircraft' | 'assist' | 'pause' | 'lost' | 'hide' | 'panel' | 'recentre' | 'close')
+  | Weather;
 
 const KEY_COMMANDS = new Map<string, Command>([
   ['KeyC', 'camera'],
@@ -59,7 +60,7 @@ export class Input {
   zoom = 0;
   /** Change of the time of day, from -1 (earlier) to 1. */
   clock = 0;
-  /** Whether the engine is being asked for more or less. */
+  /** Whether the throttle or the airbrake moves, or was just asked to. */
   power = false;
   source: 'keyboard' | 'gamepad' = 'keyboard';
   readonly pad = new GamepadReader();
@@ -71,8 +72,12 @@ export class Input {
   /** The gamepad in use went away, or one was connected that cannot be read. */
   onConnection: (state: 'lost' | 'unknown') => void = () => {};
   readonly #throttle = new Throttle();
+  /** "Faster" or "slower" was held a moment ago. */
+  #pressing = false;
   readonly #held = new Set<string>();
   #dragging = false;
+  /** The gamepad opened the tanks, which stay open until they are empty or it closes them. */
+  #dropping = false;
   /** The unreadable gamepad has been mentioned. */
   #reported = false;
   #repeatIn = REPEAT.delay;
@@ -149,11 +154,11 @@ export class Input {
 
   /**
    * `flying` is false while paused, when looking around should last, and `menu` is true while it
-   * has the D-pad. Returns true while the player is steering.
+   * has the D-pad. `loaded` is true with water on board. Returns true while the player is steering.
    */
   update(
     dt: number,
-    options: { flying: boolean; menu: boolean; hasAfterburner: boolean },
+    options: { flying: boolean; menu: boolean; hasAfterburner: boolean; loaded: boolean },
   ): boolean {
     if (this.pad.poll()) {
       this.#blocked = true;
@@ -177,7 +182,6 @@ export class Input {
     const c = this.controls;
     let [faster, slower] = [false, false];
     this.clock = held('Period') - held('Comma');
-    c.drop = held('KeyG') > 0 || this.pad.held(Pad.LeftStick);
     if (this.source === 'gamepad') {
       const live = this.#blocked ? 0 : 1;
       c.roll = curve(x) * live;
@@ -198,8 +202,15 @@ export class Input {
       faster = held('ShiftLeft', 'ShiftRight') > 0;
       slower = held('Space') > 0;
     }
-    this.power = faster || slower;
-    this.#throttle.update(c, { faster, slower }, options, dt);
+    const { throttle } = c;
+    const twice = this.#throttle.update(c, { faster, slower }, options, dt);
+    const pressing = faster || slower;
+    this.power = pressing && (!this.#pressing || c.throttle !== throttle || c.brake > 0);
+    this.#pressing = pressing;
+    // The key takes over, so that letting go of it closes them.
+    if (!options.loaded || held('KeyG')) this.#dropping = false;
+    if (twice && this.source === 'gamepad') this.#dropping = !this.#dropping;
+    c.drop = held('KeyG') > 0 || this.#dropping;
 
     this.#updateLook(dt, lookX, lookY, options);
     return keysSteer || (padSteers && !this.#blocked);

@@ -57,7 +57,7 @@ export class Ocean {
     this.#device.queue.writeBuffer(this.#origin.buffer, 0, new Float32Array(origin));
 
     const resources = { ...globals, ...this.#internal };
-    const pass = recorder.compute('evolve');
+    const pass = recorder.compute('sea waves');
     if (windSpeed !== this.#windSpeed) {
       this.#windSpeed = windSpeed;
       this.#kernels.initSpectrum.dispatch(pass, resources, N / 8, N / 8, CASCADES);

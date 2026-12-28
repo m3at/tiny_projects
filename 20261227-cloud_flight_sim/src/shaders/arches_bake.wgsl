@@ -15,12 +15,13 @@ fn carveArch(q: vec3f, shape: vec4f) -> f32 {
 }
 
 @compute @workgroup_size(8, 8)
-fn bakeArches(@builtin(global_invocation_id) id: vec3u) {
+fn bakeArches(@builtin(global_invocation_id) at: vec3u) {
+  let id = at + bakeFrom.xyz;
   let size = textureDimensions(volumeOut);
   let i = id.z * u32(ARCHES) / size.z;
-  let at = (vec3f(id) + 0.5) / vec3f(size) * vec3f(1.0, 1.0, f32(ARCHES)) - vec3f(0.5, 0.0, 0.5 + f32(i));
+  let middle = (vec3f(id) + 0.5) / vec3f(size) * vec3f(1.0, 1.0, f32(ARCHES)) - vec3f(0.5, 0.0, 0.5 + f32(i));
   let shape = archShape(i32(i));
-  let q = at * archExtent(i32(i)) * vec3f(2.0, 1.0, 2.0);
+  let q = middle * archExtent(i32(i)) * vec3f(2.0, 1.0, 2.0);
   let room = carveArch(q, shape);
   let slope = vec3f(
     carveArch(q + vec3f(1.0, 0.0, 0.0), shape),

@@ -15,6 +15,8 @@ export const BRICKS_PER_LEVEL = SIDE * SIDE;
 /** Bytes per brick in the `bricks` storage buffer (see brick.wgsl). */
 const STRIDE = 16;
 const SLOT_SIZE = BRICKS_PER_LEVEL * STRIDE;
+/** Most bricks to work on at once. */
+const PORTION = 64;
 
 type Brick = { x: number; z: number };
 
@@ -76,23 +78,25 @@ export class Clipmap {
   }
 }
 
-/** GPU side of a list of bricks, with one bindable range per level. */
+/** GPU side of a list of bricks, with bindable ranges of a portion each per level. */
 export class BrickBuffer {
-  readonly slots: GPUBufferBinding[];
+  readonly #slots: GPUBufferBinding[][];
   readonly #device: GPUDevice;
   readonly #buffer: GPUBuffer;
 
   constructor(device: GPUDevice, levels: number) {
     this.#device = device;
     this.#buffer = createMemory(device, levels * SLOT_SIZE, GPUBufferUsage.STORAGE).buffer;
-    this.slots = Array.from({ length: levels }, (_, level) => ({
-      buffer: this.#buffer,
-      offset: level * SLOT_SIZE,
-      size: SLOT_SIZE,
-    }));
+    this.#slots = Array.from({ length: levels }, (_, level) =>
+      Array.from({ length: BRICKS_PER_LEVEL / PORTION }, (_, i) => ({
+        buffer: this.#buffer,
+        offset: level * SLOT_SIZE + i * PORTION * STRIDE,
+        size: PORTION * STRIDE,
+      })),
+    );
   }
 
-  /** Uploads the bricks of each level and visits the levels that have any. */
+  /** Uploads the bricks of each level and visits the levels that have any, one portion after the other. */
   upload(
     batches: Brick[][],
     visit: (count: number, level: number, bricks: GPUBufferBinding) => void,
@@ -101,7 +105,10 @@ export class BrickBuffer {
       if (batch.length === 0) return;
       const data = new Int32Array(batch.flatMap((b) => [b.x, b.z, level, 0]));
       this.#device.queue.writeBuffer(this.#buffer, level * SLOT_SIZE, data);
-      visit(batch.length, level, this.slots[level] as GPUBufferBinding);
+      this.#slots[level]?.forEach((slot, i) => {
+        const count = Math.min(batch.length - i * PORTION, PORTION);
+        if (count > 0) visit(count, level, slot);
+      });
     });
   }
 }

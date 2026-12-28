@@ -25,7 +25,7 @@ fn outside(p: vec2f, edge: f32, soft: f32) -> vec4f {
   let roof = max(abs(overhead.x) - 0.31, -0.05 - overhead.y);
   let wall = 2.35 - 0.2 * at.y - abs(at.x);
   let shade = exp(4.0 * min(wall, max(roof, 0.02 - at.y)));
-  let lining = vec4f(vec3f(0.36, 0.33, 0.285) * cockpit.skylight * (0.1 + 0.3 * shade), 1.0);
+  let lining = vec4f(vec3f(0.36, 0.33, 0.285) * cockpit.skylight * (0.4 + 0.2 * shade), 1.0);
   let covered = max(falloff(-blur, blur, wall), falloff(-blur, blur + 0.003, roof) * step(0.02, at.y));
   let frame = falloff(0.015 - blur, 0.015 + blur, abs(post)) * step(at.y, 0.68);
 
@@ -67,7 +67,7 @@ fn panel(p: vec2f, edge: f32, soft: f32) -> vec3f {
   let grain = 0.94 + 0.06 * cockpitHash(floor(p * 500.0));
   let roll = smoothstep(-0.07, 0.0, edge);
   let pod = max(edge + 0.028, s - 0.9 + 0.42 * smoothstep(-0.04, -0.4, p.y));
-  let swell = normalize(vec3f(0.12 * side * smoothstep(0.9, 1.3, s), mix(0.15, 1.0, roll), 0.7));
+  let swell = normalize(vec3f(0.12 * side * smoothstep(0.9, 1.3, s) * falloff(2.0, 4.0, s), mix(0.15, 1.0, roll), 0.7));
   var color = vec3f(0.36, 0.33, 0.285) * grain * lit(swell);
   let seam = edge + 0.075;
   color *= 1.0 - 0.6 * falloff(0.002, 0.005, abs(seam));

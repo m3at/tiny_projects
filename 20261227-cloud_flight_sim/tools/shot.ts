@@ -1,7 +1,7 @@
 /**
  * Captures screenshots and GPU timings from the running dev server.
  *
- *   node tools/shot.ts [--firefox] [--size 1280x800] [--out dir] name '{"y":1200}' [name '{...}']...
+ *   node tools/shot.ts [--firefox] [--size 1280x800] [--out dir] [--url http://localhost:5180/mobile.html] name '{"y":1200}' [name '{...}']...
  *
  * With `fly`, a list of seconds and controls, it is a scripted flight instead, with one image after each step:
  *

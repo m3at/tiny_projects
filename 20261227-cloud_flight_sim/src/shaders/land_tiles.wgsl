@@ -104,12 +104,17 @@ fn groundTexel(uv: vec2f, layer: u32) -> vec2f {
 }
 
 @compute @workgroup_size(8, 8)
-fn bakeGround(@builtin(global_invocation_id) id: vec3u) {
+fn bakeGround(@builtin(global_invocation_id) at: vec3u) {
+  let id = at + bakeFrom.xyz;
   let uv = (vec2f(id.xy) + 0.5) / TILE_SIZE;
   let e = 1.0 / TILE_SIZE;
-  let here = groundTexel(uv, id.z);
-  let slope = vec2f(
-    groundTexel(fract(uv + vec2f(e, 0.0)), id.z).x, groundTexel(fract(uv + vec2f(0.0, e)), id.z).x) - here.x;
+  // Called in one place, all of this compiles in a third of the time.
+  var texels: array<vec2f, 3>;
+  for (var i = 0u; i < 3u; i++) {
+    texels[i] = groundTexel(fract(uv + e * vec2f(vec2u(i & 1u, i >> 1u))), id.z);
+  }
+  let here = texels[0];
+  let slope = vec2f(texels[1].x, texels[2].x) - here.x;
   textureStore(groundOut, id.xy, id.z, vec4f(here, slope * 4.0 + 0.5));
 }
 

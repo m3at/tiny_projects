@@ -62,7 +62,7 @@ export class CloudBounds {
     if (!this.#kernels || !this.#views) return;
     const { cloudBounds: boundsOut, cloudCover: coverOut } = this.#views;
     const all = { ...resources, boundsOut, coverOut };
-    const pass = recorder.compute('boundClouds');
+    const pass = recorder.compute('cloud bounds');
     for (const name of ['bounds', 'cover'] as const) {
       const [columns, rows] = this.#sizes[name];
       this.#kernels[name].dispatch(

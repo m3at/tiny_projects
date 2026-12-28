@@ -1,3 +1,5 @@
+import { type Part, submit } from './work.ts';
+
 const CAPACITY = 64;
 /** Caps one-off work in the averages. */
 const OUTLIER_MS = 12;
@@ -30,14 +32,24 @@ export class Recorder {
     return [...this.timings.values()].reduce((a, b) => a + b, 0);
   }
 
-  /** Begins a pass that is measured under the name of an entry point, which may stand for others. */
-  compute(entryPoint: string) {
-    return this.encoder.beginComputePass(this.#mark(entryPoint));
+  /** Begins a pass that is measured under a name, see `submit`. */
+  compute(name: string) {
+    return this.encoder.beginComputePass(this.#mark(name));
   }
 
-  /** The same for drawing. */
-  render(entryPoint: string, descriptor: GPURenderPassDescriptor) {
-    return this.encoder.beginRenderPass({ ...descriptor, ...this.#mark(entryPoint) });
+  /** Computes something in one pass, or with `apart` in parts that are submitted one by one, as `bake` does. */
+  computeAll(name: string, parts: Part[], apart: boolean) {
+    for (const group of apart ? parts.map((part) => [part]) : [parts]) {
+      const pass = this.compute(name);
+      for (const record of group) record(pass);
+      pass.end();
+      if (apart) this.submit(name);
+    }
+  }
+
+  /** Begins a pass that draws. */
+  render(name: string, descriptor: GPURenderPassDescriptor) {
+    return this.encoder.beginRenderPass({ ...descriptor, ...this.#mark(name) });
   }
 
   /** Timestamp writes to spread into a pass descriptor. */
@@ -54,9 +66,9 @@ export class Recorder {
   }
 
   /** Submits the passes so far. */
-  submit() {
+  submit(name = 'image') {
     const read = this.#resolve();
-    this.#device.queue.submit([this.encoder.finish()]);
+    submit(this.#device, this.encoder, name);
     this.encoder = this.#device.createCommandEncoder();
     read();
   }

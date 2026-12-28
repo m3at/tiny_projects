@@ -1,6 +1,7 @@
 import { createMemory, createStorageTexture, createVolume, mipsOf } from '../gpu/memory.ts';
 import { ComputeKernel, compiled, type Resources } from '../gpu/pass.ts';
 import type { Recorder } from '../gpu/recorder.ts';
+import { bake, type Part, startingAt } from '../gpu/work.ts';
 import { landTilesShader, terrainGenerateShader } from '../shaders/index.ts';
 import { BRICKS_PER_LEVEL, BrickBuffer, brickSlot, Clipmap, SIDE } from './clipmap.ts';
 import type { LayerKernels, VolumeKernels } from './resources.ts';
@@ -22,6 +23,9 @@ const TILE_LAYERS = 3;
 const TILE_MIPS = 9;
 /** Texels across, up and along both arches (arches.wgsl). */
 const ARCH_FIELD = [96, 64, 192] as const;
+/** Rows of the one and slices of the other that are baked at once. */
+const TILE_ROWS = 128;
+const ARCH_SLICES = 48;
 /** Enough for a whole row and column per level, so that fast flight never outruns the clipmap. */
 const BRICKS_PER_FRAME = 32;
 
@@ -78,40 +82,37 @@ export class Terrain {
    * because the first image can do without.
    */
   async compile(globals: Resources) {
-    const bake = await compiled(
-      this.#device,
-      new ComputeKernel(this.#device, landTilesShader, 'bakeGround'),
-    );
+    const device = this.#device;
+    const ground = await compiled(device, new ComputeKernel(device, landTilesShader, 'bakeGround'));
     const mips = mipsOf(this.#tiles);
-    const encoder = this.#device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    mips.forEach((groundOut, level) => {
-      const n = Math.ceil(TILE / 8 / 2 ** level);
-      const groundMip = mips[level - 1];
-      if (groundMip) {
-        this.#kernels.downsampleGround.dispatch(
-          pass,
-          { ...globals, groundOut, groundMip },
-          n,
-          n,
-          TILE_LAYERS,
-        );
-      } else {
-        bake.dispatch(pass, { groundOut }, n, n, TILE_LAYERS);
+    const parts: Part[] = [];
+    for (let layer = 0; layer < TILE_LAYERS; layer++) {
+      for (let row = 0; row < TILE; row += TILE_ROWS) {
+        const resources = { groundOut: mips[0], ...startingAt(device, 0, row, layer) } as Resources;
+        parts.push((pass) => ground.dispatch(pass, resources, TILE / 8, TILE_ROWS / 8));
       }
+    }
+    mips.slice(1).forEach((groundOut, level) => {
+      const n = Math.ceil(TILE / 16 / 2 ** level);
+      const resources = { ...globals, groundOut, groundMip: mips[level] } as Resources;
+      parts.push((pass) =>
+        this.#kernels.downsampleGround.dispatch(pass, resources, n, n, TILE_LAYERS),
+      );
     });
     const [across, up, along] = ARCH_FIELD;
-    const volumeOut = this.#arches;
-    this.#kernels.bakeArches.dispatch(pass, { volumeOut }, across / 8, up / 8, along);
-    pass.end();
-    this.#device.queue.submit([encoder.finish()]);
+    for (let slice = 0; slice < along; slice += ARCH_SLICES) {
+      const resources = { volumeOut: this.#arches, ...startingAt(device, 0, 0, slice) };
+      parts.push((pass) =>
+        this.#kernels.bakeArches.dispatch(pass, resources, across / 8, up / 8, ARCH_SLICES),
+      );
+    }
+    bake(device, 'ground', parts);
   }
 
   update(recorder: Recorder, globals: Resources, x: number, z: number, flush: boolean) {
     const batches = this.#clipmap.advance(x, z, flush ? BRICKS_PER_LEVEL : BRICKS_PER_FRAME);
     if (batches.every((batch) => batch.length === 0)) return;
-    const pass = recorder.compute('generateTerrain');
-    const visits: (() => void)[] = [];
+    const visits: Part[] = [];
     batches.forEach((batch, level) => {
       for (const brick of batch) {
         const slot = brickSlot(brick);
@@ -124,7 +125,7 @@ export class Terrain {
       }
     });
     this.#bricks.upload(batches, (count, level, bricks) =>
-      visits.push(() => {
+      visits.push((pass) => {
         const resources = { ...globals, ...this.#outputs, bricks };
         this.#generate.dispatch(pass, resources, (count * RAW) / 8, RAW / 8);
         const views = {
@@ -141,7 +142,6 @@ export class Terrain {
       }),
     );
     // Coarse levels first, which finer ones look at.
-    for (const visit of visits.reverse()) visit();
-    pass.end();
+    recorder.computeAll('terrain bricks', visits.reverse(), flush);
   }
 }

@@ -1,3 +1,4 @@
+import { expand, localName, WORDS } from '../src/shaders/expand.ts';
 import { SHORT } from './names.ts';
 
 /** Removes what WGSL does not need. Next to another sign, a `-` or `+` keeps its spaces, as in `a - -b`. */
@@ -5,20 +6,20 @@ export function minifyWgsl(code: string) {
   return code
     .replace(/\/\/.*$/gm, '')
     .replace(/\s+/g, ' ')
-    .replace(/ ?(->|[{}()[\]<>;:,=*/&|!?]) ?/g, '$1')
+    .replace(/ ?(->|[{}()[\]<>;:,=*/%&|^!?]) ?/g, '$1')
     .replace(/(?<![-+]) ?([-+]) ?(?![-+])/g, '$1')
     .replace(/(\d\.)0+(?![\de])/g, '$1')
     .replace(/(?<![\w.])0(\.\d)/g, '$1')
+    .replace(/,(?=[)}\]])/g, '')
     .trim();
 }
 
 // Neither numbers such as `2u` nor attributes such as `@size`.
 const WORD = /(?<![\w@])[A-Za-z_]\w*/g;
-/** The same, without what follows a dot or is inside an attribute. */
-const NAME = /@\w+(?:\([^)]*\))?|(?<![\w.])[A-Za-z_]\w*/g;
+/** What matters for the names in the body of a function: declarations, blocks, statements and names. */
+const BODY = /\b(let|var|const) (\w+)|[{};]|(?<![\w.])[A-Za-z_]\w*/g;
 const ATTRIBUTES = String.raw`(?:@\w+(?:\([^)]*\))? ?)*`;
 const LOCAL = /\b(?:let|const|var(?:<[^>]*>)?) (\w+)/g;
-const PARAMETER = new RegExp(`[(,]${ATTRIBUTES}(\\w+):`, 'g');
 const GLOBAL = new RegExp(
   `^${ATTRIBUTES}(?:fn|struct|alias|const|override|var(?:<[^>]*>)?) ?(\\w+)`,
 );
@@ -128,34 +129,60 @@ export function foldShaders(shaders: Record<string, string>, kept: Iterable<stri
   return Object.fromEntries(Object.keys(shaders).map((file, i) => [file, folded[i] ?? '']));
 }
 
-/**
- * Every function names its own variables a, b and so on, but nothing like what else it uses. They may share
- * their name with one of the `functions`, but not with any other of the `globals`.
- */
-function shortenLocals(declaration: string, globals: Set<string>, functions: Set<string>) {
-  if (!/\bfn \w+\(/.test(declaration.split('{', 1)[0] ?? '')) return declaration;
-  const head = declaration.slice(0, declaration.indexOf('{'));
-  const declared = new Set([...matches(head, PARAMETER), ...matches(declaration, LOCAL)]);
-  // Some have the name of a built-in function that is called nearby.
-  const called = matches(declaration, CALL);
-  for (const name of [...globals.difference(functions), ...called]) declared.delete(name);
-  const used = new Set(declaration.match(NAME));
-  const names = used.intersection(declared);
-  const others = used.difference(declared).union(globals);
-  const free = SHORT.filter((name) => !others.has(name));
-  const short = new Map([...names].map((name, i) => [name, free[i] ?? name]));
-  return declaration.replace(NAME, (name) => short.get(name) ?? name);
+/** What stands for a word in the built page. */
+const CAPITAL = /^[A-Z]\d?$/;
+
+/** Gives the parameters and variables of a function the names that the page can work out by itself. */
+function shortenLocals(declaration: string) {
+  const [head] = declaration.match(/^[^{]*\bfn \w+\([^{]*/) ?? [];
+  if (!head) return declaration;
+  const visible: string[] = [];
+  const outside: number[] = [];
+  // Until its statement ends, the name of a variable still means something else.
+  let declared: string[] = [];
+  const declare = (name: string) => localName(visible.length + declared.push(name) - 1);
+  const body = (part: string, keyword?: string, name = '') => {
+    if (keyword) return `${keyword} ${declare(name)}`;
+    if (part === '}') visible.length = outside.pop() ?? 0;
+    else if (part === ';' || part === '{') {
+      visible.push(...declared);
+      declared = [];
+      if (part === '{') outside.push(visible.length);
+    }
+    const at = visible.lastIndexOf(part);
+    return at < 0 ? part : localName(at);
+  };
+  return (
+    head.replace(/(\w+):/g, (_, name) => `${declare(name)}:`) +
+    declaration.slice(head.length).replace(BODY, body)
+  );
 }
 
+/** Something with a type of its own, which WGSL gives to a number that follows an operator. */
+const TYPED = String.raw`(?:\b[A-Za-z_]\w*|[)\]])`;
+/** Where an argument begins, except for the first ones of functions that may take their type from it. */
+const ARGUMENT = String.raw`(?<=[(,]-?)(?<!(?:\b(?:select|array)|>)\(-?)`;
+const PLAIN = [
+  String.raw`${ARGUMENT}(\d+)[.u](?=[,)])`,
+  String.raw`(?<=\breturn |\bcase )(\d+)[.u](?=[;:])`,
+  // What the rest is added to or multiplied by, as long as that is no whole number.
+  String.raw`(?:${ARGUMENT}|(?<=(?:=|\breturn )-?|[^\d.][-+]))(\d+)\.(?=[-+*](?:[A-Za-z(]|\d*\.\d))`,
+  String.raw`(?<=${TYPED}(?:[-+<>]|[-+*/<>=!]=))(\d+)\.(?![\w./])`,
+  String.raw`(?<=${TYPED}\*)(\d+)\.(?![\w.])`,
+  String.raw`(?<=${TYPED}(?:[-+*/%&|^<>]|[-+*/&|<>=!]=|<<|>>))(\d+)u\b(?!<<)`,
+].map((pattern) => new RegExp(pattern, 'g'));
+
 /**
- * Leaves out the point of whole numbers that are arguments or next to a name or a bracket, for WGSL to convert them.
- * The first argument of `select`, `array` and `bitcast` keeps it, as it may be what decides their type, and so
- * does what is divided or next to another number: without any point, WGSL would drop the rest of a division.
+ * Leaves out the points of whole numbers, and the `u` of others, where WGSL converts them by itself. What is divided
+ * keeps its point, as does what is next to another number: without any point, WGSL would drop the rest of a division.
  */
-const dropPoints = (code: string) =>
-  code
-    .replace(/(?<=[(,]-?)(?<!(?:\b(?:select|array)|>)\(-?)(\d+)\.(?=[,)]|[-+*][A-Za-z(])/g, '$1')
-    .replace(/(?<=(?:\b[A-Za-z_]\w*|\))[-+*])(\d+)\.(?![\w./])/g, '$1');
+function dropPoints(code: string) {
+  const whole = matches(code, /\bconst (\w+)=\d+;/g);
+  return PLAIN.reduce((short, pattern) => short.replace(pattern, '$1'), code).replace(
+    /(\b[A-Za-z_]\w*|\])\/(\d+)\.(?![\w.])/g,
+    (kept, by, number) => (whole.includes(by) ? kept : `${by}/${number}`),
+  );
+}
 
 /** Words that WGSL itself knows, apart from its types. */
 function builtIn(code: string, globals: Set<string>) {
@@ -198,11 +225,9 @@ export function shortenShaders(shaders: Record<string, string>, kept: Iterable<s
   );
   const declared = split.flatMap(([, parts]) => parts);
   const globals = new Set(declared.flatMap((part) => part.match(GLOBAL)?.[1] ?? []));
-  const functions = new Set(declared.flatMap((part) => part.match(/^[^{]*\bfn (\w+)/)?.[1] ?? []));
-  const local = split.map(
-    ([file, parts]) =>
-      [file, parts.map((part) => shortenLocals(part, globals, functions)).join('')] as const,
-  );
+  const [clash] = [...globals].filter((name) => /^[a-z]\d*$/.test(name));
+  if (clash) throw new Error(`"${clash}" is a name for variables, but shaders have it at the top`);
+  const local = split.map(([file, parts]) => [file, parts.map(shortenLocals).join('')] as const);
 
   const all = local.map(([, code]) => code).join('\n');
   const taken = new Set(words(all));
@@ -216,8 +241,8 @@ export function shortenShaders(shaders: Record<string, string>, kept: Iterable<s
   const free = SHORT.filter((name) => !taken.has(name));
   const short = new Map(
     [...renamed]
-      // Shorter ones gain nothing, and might be the components of a vector.
-      .filter((name) => name.length > 2 && !/^[rgbaxyzw]+$/.test(name))
+      // Shorter ones gain nothing, and might be the components of a vector, but a capital stands for a word.
+      .filter((name) => (name.length > 2 && !/^[rgbaxyzw]+$/.test(name)) || CAPITAL.test(name))
       .map((name, i) => [name, free[i] ?? name]),
   );
   const shortened = Object.fromEntries(
@@ -228,4 +253,17 @@ export function shortenShaders(shaders: Record<string, string>, kept: Iterable<s
   );
   const entries = matches(all, /@(?:vertex|fragment|compute)[^{]*?fn (\w+)/g);
   return { shaders: shortened, shared, entries: new Set(entries) };
+}
+
+/** Leaves out of a shortened shader whatever `expand` puts back in the page. */
+export function abridge(code: string) {
+  const capitals = new Map(
+    WORDS.map((word, i) => [word, String.fromCharCode(65 + (i % 26)) + (Math.floor(i / 26) || '')]),
+  );
+  const abridged = code
+    .replace(/\bfn \w+\([^{]*/g, (head) => head.replace(/\w+:/g, ':'))
+    .replace(/\b(let|var|const) [a-z]\d*(?=[=:])/g, '$1')
+    .replace(/(?<!\.)\b[a-z]\w*/g, (word) => capitals.get(word) ?? word);
+  if (expand(abridged) !== code) throw new Error(`the page could not expand this shader: ${code}`);
+  return abridged;
 }

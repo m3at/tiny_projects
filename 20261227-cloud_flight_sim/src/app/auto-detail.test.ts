@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { DESKTOP, MOBILE } from '../render/quality.ts';
 import { AutoDetail } from './auto-detail.ts';
 
 /** Plays frames for some seconds, of which every `late`th misses a refresh. */
@@ -12,7 +13,7 @@ function play(detail: AutoDetail, seconds: number, late = Number.POSITIVE_INFINI
 }
 
 test('late frames lower the resolution, whatever the GPU time says', () => {
-  const detail = new AutoDetail(1);
+  const detail = new AutoDetail(1, DESKTOP.budget);
   expect(play(detail, 60)).toBe(1);
   // A bad moment does not.
   expect(play(detail, 4, 10)).toBe(1);
@@ -22,7 +23,7 @@ test('late frames lower the resolution, whatever the GPU time says', () => {
 });
 
 test('detail comes back once frames are on time, ever more cautiously', () => {
-  const detail = new AutoDetail(1);
+  const detail = new AutoDetail(1, DESKTOP.budget);
   const recovery = () => {
     play(detail, 10, 10);
     let seconds = 0;
@@ -35,12 +36,12 @@ test('detail comes back once frames are on time, ever more cautiously', () => {
 });
 
 test('an idle GPU earns more than the normal resolution, within the limit of the display', () => {
-  expect(play(new AutoDetail(1), 9, undefined, 4)).toBeGreaterThan(1.3);
-  expect(play(new AutoDetail(1), 60, undefined, 1)).toBe(2);
+  expect(play(new AutoDetail(1, DESKTOP.budget), 9, undefined, 4)).toBeGreaterThan(1.3);
+  expect(play(new AutoDetail(1, DESKTOP.budget), 60, undefined, 1)).toBe(2);
 });
 
 test('returning to a hidden page counts for nothing', () => {
-  const detail = new AutoDetail(1);
+  const detail = new AutoDetail(1, DESKTOP.budget);
   for (let i = 0; i < 100; i++) detail.update(1, 30, 2);
   expect(detail.scale).toBe(1);
 });
@@ -64,7 +65,7 @@ function fly(detail: AutoDetail, seconds: number, load: (t: number) => number) {
 }
 
 test('a demanding view lowers the resolution at once, and an easy one brings it back', () => {
-  const detail = new AutoDetail(1);
+  const detail = new AutoDetail(1, DESKTOP.budget);
   const falls = fly(detail, 30, (t) => (t < 2 ? 10 : 16));
   expect(falls[0]).toBeLessThan(2.4);
   expect(detail.scale).toBeLessThan(0.93);
@@ -75,11 +76,39 @@ test('a demanding view lowers the resolution at once, and an easy one brings it 
 
 test('the resolution never swings in an unchanging view', () => {
   for (let load = 7; load < 30; load += 0.25) {
-    const detail = new AutoDetail(1);
+    const detail = new AutoDetail(1, DESKTOP.budget);
     fly(detail, 10, () => load);
     expect(
       fly(detail, 300, () => load),
       `${load} ms`,
     ).toEqual([]);
+  }
+});
+
+/** Seconds that a phone's GPU takes for a frame `load(t)` times the normal one, on a screen of `hertz`. */
+function carry(detail: AutoDetail, seconds: number, hertz: number, load: (t: number) => number) {
+  let [late, frames] = [0, 0];
+  for (let t = 0; t < seconds; ) {
+    const work = 0.012 * load(t) * (0.3 + 0.7 * detail.scale ** 2);
+    const refreshes = Math.max(Math.ceil(work * hertz), Math.ceil((MOBILE.pause / 1000) * hertz));
+    // Its governor lets every frame take most of the time there is.
+    detail.update(refreshes / hertz, Math.max(work * 1000, 13), MOBILE.density.scene);
+    t += refreshes / hertz;
+    frames++;
+    if (refreshes / hertz > 1 / 55) late++;
+  }
+  return late / frames;
+}
+
+test('a phone that gets hot loses detail until it is on time again, and wins it back once it has cooled down', () => {
+  for (const hertz of [60, 90, 120]) {
+    const detail = new AutoDetail(1, MOBILE.budget);
+    expect(carry(detail, 60, hertz, () => 0.9)).toBe(0);
+    expect(detail.scale).toBe(1);
+    carry(detail, 30, hertz, () => 1.6);
+    expect(detail.scale).toBeLessThan(0.95);
+    expect(carry(detail, 300, hertz, () => 1.6)).toBeLessThan(0.08);
+    carry(detail, 500, hertz, () => 0.9);
+    expect(detail.scale).toBe(1);
   }
 });

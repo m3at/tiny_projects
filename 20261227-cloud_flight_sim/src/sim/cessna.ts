@@ -43,7 +43,7 @@ export const cessna: Airframe = {
     flank(3, -1.5),
   ],
   dragSkin: 0.008,
-  dragArea: { body: 0.32, brake: 0.6, wave: 0 },
+  dragArea: { body: 0.32, idle: 0, brake: 0.6, wave: 0 },
   thrust: propellerThrust(119_000, 2400),
   spool: 2.5,
   thrustLine: 0,

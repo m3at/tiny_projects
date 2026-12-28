@@ -1,9 +1,12 @@
 import { createStorageTexture } from '../gpu/memory.ts';
 import { ComputeKernel, computeKernels, pipelinesReady } from '../gpu/pass.ts';
+import { bake, type Part, startingAt } from '../gpu/work.ts';
 import { layersShader, volumesShader } from '../shaders/index.ts';
 
 const NOISE_SIZE = 128;
 const MIPS = 6;
+/** Slices that are baked at once. */
+const SLICES = 16;
 
 export function createSamplers(device: GPUDevice) {
   const linear = { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' } as const;
@@ -51,7 +54,7 @@ export const createLayerKernels = (device: GPUDevice) => ({
     'measureTerrain',
     'downsampleGround',
   ]),
-  // Firefox clears its workgroup memory in every kernel that shares its pipeline, which doubled their time.
+  // Firefox clears its workgroup memory in every kernel that shares its pipeline, which doubles their time.
   transformLines: new ComputeKernel(device, layersShader, 'transformLines'),
 });
 
@@ -74,27 +77,27 @@ export function bakeNoise(
     });
   const [shape, detail] = [volume(), volume()];
 
-  const submit = () => {
-    const level = (tile: GPUTexture, baseMipLevel: number) =>
-      tile.createView({ baseMipLevel, mipLevelCount: 1 });
-    const encoder = device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    const n = NOISE_SIZE / 8;
-    const all = { shapeOut: level(shape, 0), detailOut: level(detail, 0) };
-    bakeTiles.dispatch(pass, all, n, n, NOISE_SIZE);
-    for (const tile of [shape, detail]) {
-      for (let i = 1; i < MIPS; i++) {
-        const size = NOISE_SIZE / 2 ** i;
-        const n = Math.ceil(size / 8);
-        const ends = { tileFrom: level(tile, i - 1), detailOut: level(tile, i) };
-        downsampleTile.dispatch(pass, { ...ends, linearRepeat }, n, n, size);
-      }
+  const level = (tile: GPUTexture, baseMipLevel: number) =>
+    tile.createView({ baseMipLevel, mipLevelCount: 1 });
+  const n = NOISE_SIZE / 8;
+  const parts: Part[] = [];
+  for (let slice = 0; slice < NOISE_SIZE; slice += SLICES) {
+    const resources = {
+      ...{ shapeOut: level(shape, 0), detailOut: level(detail, 0) },
+      ...startingAt(device, 0, 0, slice),
+    };
+    parts.push((pass) => bakeTiles.dispatch(pass, resources, n, n, SLICES));
+  }
+  for (const tile of [shape, detail]) {
+    for (let i = 1; i < MIPS; i++) {
+      const size = NOISE_SIZE / 2 ** i;
+      const n = Math.ceil(size / 8);
+      const ends = { tileFrom: level(tile, i - 1), detailOut: level(tile, i) };
+      parts.push((pass) => downsampleTile.dispatch(pass, { ...ends, linearRepeat }, n, n, size));
     }
-    pass.end();
-    device.queue.submit([encoder.finish()]);
-  };
+  }
   return {
     views: { shapeTile: shape.createView(), detailTile: detail.createView() },
-    baked: pipelinesReady(device).then(submit),
+    baked: pipelinesReady(device).then(() => bake(device, 'noise', parts)),
   };
 }

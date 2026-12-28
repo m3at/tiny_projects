@@ -77,7 +77,7 @@ export class TempestField {
     this.#volumes ??= this.allocate();
     const { bakeSlice, lightSlice, views } = this.#volumes;
     const all = { ...resources, ...views };
-    const pass = recorder.compute('bakeTempest');
+    const pass = recorder.compute('storm shape');
     const fill = (
       kernel: ComputeKernel,
       tempestSlice: GPUBufferBinding,

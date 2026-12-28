@@ -10,8 +10,8 @@ const vec4 = (v: number[], unit: number) =>
   `vec4f(${[0, 1, 2, 3].map((i) => ((v[i] ?? 0) * unit).toFixed(6)).join(', ')})`;
 
 /**
- * Compiles the network to straight-line WGSL with constant weights, which GPUs handle far better
- * than indexing a weight buffer. Hidden layers use a squared ReLU and the outputs are
+ * Compiles the network to WGSL with constant weights and next to no branches, which GPUs handle far
+ * better than indexing a weight buffer. Hidden layers use a squared ReLU and the outputs are
  * squared to stay positive.
  */
 export function networkWgsl(weights: Weights | null): string {
@@ -43,6 +43,8 @@ export function networkWgsl(weights: Weights | null): string {
       body.push(`let l${l + 1}_${o} = s${l}_${o} * s${l}_${o};`);
     }
     width = outputs;
+    // Never so, but some compilers for Adreno GPUs crash on long code without a branch: https://crbug.com/593056791
+    if (l < layers.length - 1) body.push('if (x[0] < -1.0) { return vec2f(0.0); }');
   });
   body.push(`return l${layers.length}_0.xy;`);
   return `fn network(x: array<f32, ${inputs}>) -> vec2f {

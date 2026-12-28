@@ -2,6 +2,7 @@ import { Uniform } from '../gpu/layout.ts';
 import {
   compiled,
   drawingTo,
+  effort,
   pipelinesReady,
   RasterPipeline,
   type Resources,
@@ -22,6 +23,7 @@ import {
   surfaceShader,
 } from '../shaders/index.ts';
 import type { AircraftModel } from '../sim/airframe.ts';
+import { GRAVITY } from '../sim/control.ts';
 import { type AircraftPose, AircraftRenderer, OVERLAY } from './aircraft.ts';
 import { AshPlume } from './ash.ts';
 import { Atmosphere } from './atmosphere.ts';
@@ -37,6 +39,7 @@ import { Meteors } from './meteors.ts';
 import { Ocean } from './ocean.ts';
 import { Phenomena } from './phenomena.ts';
 import { Probe } from './probe.ts';
+import type { Quality } from './quality.ts';
 import { RareSights } from './rare.ts';
 import { archesAround, partition, rareAround, regionOf } from './regions.ts';
 import { createLayerKernels, createSamplers, createVolumeKernels } from './resources.ts';
@@ -94,7 +97,9 @@ export type Scene = {
   cockpit?: CockpitImage;
 };
 
-type PassName = 'surface' | 'march' | 'resolve' | 'accumulate' | 'present';
+type PassName = 'march' | 'resolve' | 'accumulate' | 'present';
+/** There is always one of the last three. */
+type LaterPassName = 'approach' | 'plainSurface' | 'closeSurface' | 'surface';
 
 type Size = [number, number];
 type Target = { view: GPUTextureView; size: Size };
@@ -142,14 +147,20 @@ export class Renderer {
   readonly #canopy: Canopy;
   readonly #cockpit: CockpitRenderer;
   readonly #passes: Record<PassName, RasterPipeline> &
-    Partial<Record<'approach' | 'plainSurface' | 'closeSurface', RasterPipeline>>;
+    Partial<Record<LaterPassName, RasterPipeline>>;
   readonly #network: string;
+  readonly #quality: Quality;
   #output: Size = [0, 0];
   #screen?: ReturnType<Renderer['allocateScreen']>;
   #targets?: ReturnType<Renderer['allocate']>;
   /** Targets of another resolution, whose last images the next one goes on from. */
   #carried?: ReturnType<Renderer['allocate']>;
   #completed?: Promise<void>;
+  /** Effort of the pipelines that the first image needs, once they have compiled. */
+  #begun = 0;
+  #finished = false;
+  /** Resolves when all that `complete` has left for the background has compiled, too. */
+  rest?: Promise<void>;
   /** Images since the last camera cut. */
   #settled = 0;
   /** Whether the great storm was wanted in the last frame. */
@@ -158,8 +169,14 @@ export class Renderer {
   #previous?: View;
   #weather = '';
 
-  constructor(device: GPUDevice, outputFormat: GPUTextureFormat, weights: Weights) {
+  constructor(
+    device: GPUDevice,
+    outputFormat: GPUTextureFormat,
+    weights: Weights,
+    quality: Quality,
+  ) {
     this.#device = device;
+    this.#quality = quality;
     this.recorder = new Recorder(device);
     const samplers = createSamplers(device);
     this.#frame = new Uniform(device, frameShader, 'Frame');
@@ -167,8 +184,8 @@ export class Renderer {
     this.#globals = { ...samplers, frame: this.#frame.binding };
     const volumes = createVolumeKernels(device);
     const layers = createLayerKernels(device);
-    this.#atmosphere = new Atmosphere(device, volumes);
-    this.#clouds = new CloudField(device, samplers, volumes);
+    this.#atmosphere = new Atmosphere(device, volumes, quality);
+    this.#clouds = new CloudField(device, samplers, volumes, quality);
     this.#cloudBounds = new CloudBounds(device);
     this.#tempestField = new TempestField(device);
     this.#ash = new AshPlume(device);
@@ -187,11 +204,9 @@ export class Renderer {
     const network = networkWgsl(weights);
     this.#network = network;
     this.#passes = {
-      surface: new RasterPipeline(device, surfaceShader(network), {
-        vertex: 'surfaceVertex',
-        fragment: 'drawSurface',
-        targets: [HDR, 'r32float'],
-      }),
+      ...(quality.early
+        ? { closeSurface: this.#surface(closeSurfaceShader) }
+        : { surface: this.#surface(surfaceShader) }),
       march: new RasterPipeline(device, cloudMarchShader(network), {
         fragment: 'marchClouds',
         targets: [HDR, 'r32float'],
@@ -209,7 +224,9 @@ export class Renderer {
         targets: [outputFormat],
       }),
     };
-    this.ready = Promise.all([pipelinesReady(device), this.#clouds.baked]).then(() => {});
+    this.ready = Promise.all([pipelinesReady(device), this.#clouds.baked]).then(() => {
+      this.#begun = effort(device).done;
+    });
   }
 
   /**
@@ -246,7 +263,8 @@ export class Renderer {
       sampleCount = 1,
     ): Target => {
       const size: Size = [Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(h))];
-      const usage = sampleCount > 1 ? 0 : GPUTextureUsage.TEXTURE_BINDING;
+      const { TEXTURE_BINDING, TRANSIENT_ATTACHMENT = 0 } = GPUTextureUsage;
+      const usage = sampleCount > 1 ? TRANSIENT_ATTACHMENT : TEXTURE_BINDING;
       const texture = this.#device.createTexture({
         size,
         format,
@@ -256,7 +274,7 @@ export class Renderer {
       textures.push(texture);
       return { view: texture.createView({ dimension }), size };
     };
-    /** Multisampled, with contents that never leave tile memory. */
+    /** Multisampled, with contents that never leave tile memory, and take no other where browsers know that. */
     const solid = (w: number, h: number) => ({
       color: target(w, h, HDR, '2d', OVERLAY.multisample.count).view,
       depth: target(w, h, OVERLAY.depth, '2d', OVERLAY.multisample.count).view,
@@ -308,6 +326,23 @@ export class Renderer {
     return this.#aircraft.tipOf(model);
   }
 
+  #surface(shader: (network: string) => string) {
+    return new RasterPipeline(this.#device, shader(this.#network), {
+      vertex: 'surfaceVertex',
+      fragment: 'drawSurface',
+      targets: [HDR, 'r32float'],
+    });
+  }
+
+  /** Share of the time from the start until `complete` resolves that has passed, going by what has compiled. */
+  get progress() {
+    const { asked, done } = effort(this.#device);
+    const share = this.#quality.early ? 0.65 : 0.4;
+    if (!this.#begun) return (share * done) / asked;
+    if (this.#finished) return 1;
+    return share + (1 - share) * ((done - this.#begun) / Math.max(asked - this.#begun, 1));
+  }
+
   /** Compiles what the first image can do without, after what is submitted so far, as it holds up rendering. */
   complete() {
     this.#completed ??= this.#complete();
@@ -316,35 +351,49 @@ export class Renderer {
 
   async #complete() {
     await this.#device.queue.onSubmittedWorkDone();
+    const { early } = this.#quality;
+    const own = async (passes: Partial<Record<LaterPassName, RasterPipeline>>) => {
+      Object.assign(this.#passes, await compiled(this.#device, passes));
+    };
     const approach = new RasterPipeline(this.#device, approachShader, {
       fragment: 'approachLand',
       targets: ['rg32float'],
     });
-    const surface = (shader: (network: string) => string) =>
-      new RasterPipeline(this.#device, shader(this.#network), {
-        vertex: 'surfaceVertex',
-        fragment: 'drawSurface',
-        targets: [HDR, 'r32float'],
-      });
-    const [plainSurface, closeSurface] = [plainSurfaceShader, closeSurfaceShader].map(surface);
-    const own = compiled(this.#device, { approach, plainSurface, closeSurface }).then((passes) =>
-      Object.assign(this.#passes, passes),
-    );
+    const surfaces = early
+      ? {}
+      : {
+          plainSurface: this.#surface(plainSurfaceShader),
+          closeSurface: this.#surface(closeSurfaceShader),
+        };
+    /** What a flight that begins over the open sea needs last, the most urgent first. */
+    const later = [
+      () => this.#cockpit.compile(),
+      () => this.#spray.compile(),
+      () => this.#world.compile(this.#terrain.survey.heights),
+      async () => early && own({ surface: this.#surface(surfaceShader) }),
+      () => this.phenomena.compile(),
+      () => this.#canopy.compile(),
+      () => this.#ash.compile(),
+      () => this.#tempestField.compile(),
+    ];
     await Promise.all([
-      own,
+      own({ approach, ...surfaces }),
       this.#cloudBounds.compile(),
       this.#terrain.compile(this.#globals),
       this.#glare.compile(),
       this.#aircraft.compile(),
       this.probe.compile(),
-      this.#spray.compile(),
-      this.#world.compile(this.#terrain.survey.heights),
-      this.#canopy.compile(),
-      this.#cockpit.compile(),
-      this.#ash.compile(),
-      this.phenomena.compile(),
-      this.#tempestField.compile(),
+      ...(early ? [] : later.map((compile) => compile())),
     ]);
+    // What was baked with them would hold up the first frames of the flight.
+    await this.#device.queue.onSubmittedWorkDone();
+    this.#finished = true;
+    if (early) this.rest = this.#compileInTurn(later);
+  }
+
+  /** One after the other leaves processors to the frames meanwhile. */
+  async #compileInTurn(jobs: (() => Promise<unknown>)[]) {
+    for (const compile of jobs) await compile();
   }
 
   /** Where the nearest gulls and the nearest large ship are, relative to the camera in metres. */
@@ -391,7 +440,7 @@ export class Renderer {
     const globals = this.#globals;
     const storm = tempest.centre && this.#tempestField;
     storm?.update(recorder, { ...globals, ...this.#clouds.views }, this.#flush);
-    const wanted = scene.tempest > 0 && this.#tempestField.ready;
+    const wanted = scene.tempest > 0 && this.#tempestField.ready && !!this.#passes.surface;
     // Time stands still in a pause, and weather chosen there shows at once.
     if (dt === 0 && wanted !== this.#stormy) this.cut();
     this.#stormy = wanted;
@@ -423,6 +472,7 @@ export class Renderer {
     const air = {
       moonlit: lighting(scene.sun, scene.moon).light === scene.moon,
       ozone: ozone(scene.sun, view.position[1])[0],
+      index: this.clock.index,
       reset: this.#settled === 0,
     };
     this.#atmosphere.update(recorder, globals, this.#clouds.views, air);
@@ -438,13 +488,15 @@ export class Renderer {
       ...this.#aircraft.views,
     };
     const { velocity, agility } = scene;
-    const { offset } = scene.aircraft;
+    const { offset, up, load } = scene.aircraft;
+    const [vx, , vz] = velocity;
+    const turn = (load * GRAVITY * (up[2] * vx - up[0] * vz)) / Math.max(vx * vx + vz * vz, 1);
     const intruder = {
       position: vec3.add(view.position, offset),
       velocity,
     };
     const aspect = screen.final.size[0] / screen.final.size[1];
-    this.#world.update(
+    const countTrees = this.#world.update(
       recorder,
       world,
       { ...view, corner: Math.tan(view.fov / 2) * Math.hypot(1, aspect) },
@@ -455,14 +507,23 @@ export class Renderer {
       this.clock.time,
     );
     this.#ocean.update(recorder, globals, view.position, scene.wind);
-    const readProbe = this.probe.update(recorder, world, offset, velocity, agility, view.position);
+    const readProbe = this.probe.update(
+      recorder,
+      world,
+      offset,
+      velocity,
+      turn,
+      agility,
+      view.position,
+    );
     const draw = (
+      name: string,
       pipeline: RasterPipeline | undefined,
       to: readonly GPUTextureView[],
       resources: Resources,
       more?: (pass: GPURenderPassEncoder) => void,
     ) => {
-      const pass = recorder.render(pipeline?.fragment ?? '', drawingTo(to));
+      const pass = recorder.render(name, drawingTo(to));
       pipeline?.blit(pass, { ...world, ...resources });
       more?.(pass);
       pass.end();
@@ -482,7 +543,7 @@ export class Renderer {
       resolvedClouds: cloudHistory.view,
       resolvedDistance: before.cloudDistance.view,
     });
-    draw(passes.approach, [targets.approach.view], {});
+    draw('land approach', passes.approach, [targets.approach.view], {});
     const { cloud, ground, sea } = this.probe;
     const { visible, offset: craft } = scene.aircraft;
     const water = sea.height - view.position[1];
@@ -504,19 +565,19 @@ export class Renderer {
       mirror: targets.mirror.final.view,
       ...cloudBounds.views,
     });
-    draw(passes.march, [targets.march.view, targets.marchDistance.view], {
+    draw('cloud march', passes.march, [targets.march.view, targets.marchDistance.view], {
       surfaceDistance,
       ...cloudBounds.views,
     });
     const marched = { cloudColor: targets.march.view, cloudDistance: targets.marchDistance.view };
     const add = (march: RasterPipeline | undefined, views: Resources) => {
       const to = [targets.tempest.view, targets.tempestDistance.view] as const;
-      draw(march, to, { ...marched, surfaceDistance, ...views });
+      draw('storm or ash', march, to, { ...marched, surfaceDistance, ...views });
       [marched.cloudColor, marched.cloudDistance] = to;
     };
     if (shading && tempest.presence > 0.25) add(this.#tempestField.march, shading.views);
     else if (this.#ash.shows(view, aspect)) add(this.#ash.march, {});
-    draw(passes.resolve, [clouds.view, targets.cloudDistance.view], {
+    draw('cloud resolve', passes.resolve, [clouds.view, targets.cloudDistance.view], {
       ...marched,
       surfaceDistance,
       cloudHistory: cloudHistory.view,
@@ -528,7 +589,7 @@ export class Renderer {
     };
     const { weather: layers } = targets;
     this.phenomena.draw(recorder, layers, { ...world, ...resolved });
-    draw(passes.accumulate, [sceneNow.view], {
+    draw('image history', passes.accumulate, [sceneNow.view], {
       ...resolved,
       surfaceColor: targets.surface.view,
       weatherFront: layers[0],
@@ -539,7 +600,7 @@ export class Renderer {
     if (scene.aircraft.visible) {
       this.#aircraft.reflect(recorder, world, this.#settled === 0);
     }
-    const overlay = this.#beginSolid(screen, 'aircraftFragment');
+    const overlay = this.#beginSolid(screen, 'solid things');
     const overlaid = {
       ...world,
       ...resolved,
@@ -564,7 +625,7 @@ export class Renderer {
       exposureScale: this.#glare.exposureScale,
     };
     // All in one pass, as storing and loading an image of this size takes long.
-    draw(passes.present, [output], developed, (pass) => {
+    draw('image output', passes.present, [output], developed, (pass) => {
       if (scene.inside) {
         this.#canopy.draw(pass, { ...world, ...developed }, scene.aircraft, vec3.length(velocity));
       }
@@ -573,6 +634,7 @@ export class Renderer {
 
     recorder.submit();
     readProbe();
+    countTrees();
     this.#carried?.destroy();
     this.#carried = undefined;
 
@@ -583,11 +645,8 @@ export class Renderer {
   }
 
   /** Begins a pass of triangles whose samples end up in the final image. */
-  #beginSolid(
-    { color, depth, final }: ReturnType<Renderer['allocate']>['mirror'],
-    entryPoint: string,
-  ) {
-    return this.recorder.render(entryPoint, {
+  #beginSolid({ color, depth, final }: ReturnType<Renderer['allocate']>['mirror'], name: string) {
+    return this.recorder.render(name, {
       colorAttachments: [
         { view: color, resolveTarget: final.view, loadOp: 'clear', storeOp: 'discard' },
       ],
@@ -620,7 +679,7 @@ export class Renderer {
       },
       this.#mirroredFrame,
     );
-    const pass = this.#beginSolid(mirror, 'volumeFragment');
+    const pass = this.#beginSolid(mirror, 'aircraft mirrored');
     this.#aircraft.drawMirrored(pass, { ...resources, frame: this.#mirroredFrame });
     pass.end();
   }
@@ -633,15 +692,15 @@ export class Renderer {
     resources: Resources,
   ) {
     const pass = this.recorder.render(
-      'drawSurface',
+      'land and sea',
       drawingTo([surface.view, surfaceDistance.view]),
     );
     const [width, height] = surface.size;
     const { surface: whole, plainSurface, closeSurface } = this.#passes;
-    const plain = view.position[1] < CLOSE_ALTITUDE ? closeSurface : plainSurface;
+    const plain = (view.position[1] < CLOSE_ALTITUDE ? undefined : plainSurface) ?? closeSurface;
     const { light } = lighting(sun, moon);
-    if (!plain || this.tempest.presence) {
-      whole.blit(pass, resources);
+    if (!plain || !whole || this.tempest.presence) {
+      (whole ?? plain)?.blit(pass, resources);
     } else {
       const regions = rareAround(view.position, light, wind, this.#ash.volcano)
         .map((box) => regionOf(view, width / height, box))

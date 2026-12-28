@@ -4,6 +4,9 @@ var shapeOut: texture_storage_3d<rgba8unorm, write>;
 var detailOut: texture_storage_3d<rgba8unorm, write>;
 var tileFrom: texture_3d<f32>;
 
+/// Where the part of a texture begins that is baked at once.
+var<uniform> bakeFrom: vec4u;
+
 const NOISE_SIZE = 128.0;
 
 fn hash3(p: vec3i, seed: i32) -> vec3f {
@@ -74,7 +77,8 @@ fn warp(uvw: vec3f, period: i32, seed: i32) -> vec3f {
 }
 
 @compute @workgroup_size(8, 8)
-fn bakeTiles(@builtin(global_invocation_id) id: vec3u) {
+fn bakeTiles(@builtin(global_invocation_id) at: vec3u) {
+  let id = at + bakeFrom.xyz;
   let uvw = (vec3f(id) + 0.5) / NOISE_SIZE;
   let shapeWarp = warp(uvw, 4, 40) * 0.05;
   textureStore(shapeOut, id, vec4f(

@@ -27,14 +27,14 @@ test('own names get short together with the shaders, and all others stay', () =>
   const entries = new Set(['main']);
   const kept = new Set(['listed', ...webNames()]);
   expect(shortenProperties(script, { ...names, entries, kept })).toBe(`
-    const shader = "struct U{a:f32,step:f32}var<uniform>u:U;@compute fn f(){u.a;}";
-    class Lamp { a = 1; #own = 2; b({ a:strength, c:tint = 3 }) { return this.a * tint; } }
-    const lamp = new Lamp(), key = 'chosen', material = { d: 3, step: 4 };
-    lamp.b({ a: 5, c: 6 });
-    const { c:tint } = { c:tint, [key]: 7, chosen: 8, listed: 9 };
-    lamp.addEventListener('strengthen', () => \`METALLIC \${material.d}\`);
-    lamp.e('All dim, at last.');
-    start(shader, 'f').f();`);
+    const shader = "struct U{aa:f32,step:f32}var<uniform>u:U;@compute fn af(){u.aa;}";
+    class Lamp { aa = 1; #own = 2; ab({ aa:strength, ac:tint = 3 }) { return this.aa * tint; } }
+    const lamp = new Lamp(), key = 'chosen', material = { ad: 3, step: 4 };
+    lamp.ab({ aa: 5, ac: 6 });
+    const { ac:tint } = { ac:tint, [key]: 7, chosen: 8, listed: 9 };
+    lamp.addEventListener('strengthen', () => \`METALLIC \${material.ad}\`);
+    lamp.ae('All dim, at last.');
+    start(shader, 'af').af();`);
   const unused = { ...names, entries: new Set(['other']), kept };
   expect(() => shortenProperties(script, unused)).toThrow(
     'nothing asks for the entry point "other"',
@@ -74,7 +74,9 @@ test('whatever the app takes from the language and the web keeps its name', () =
         if (type && name?.kind === SyntaxKind.Identifier) {
           // The very shortest are not worth a change.
           if (byString && name.getText().length > 2) listed.add(name.getText());
-          note(name.getText(), checker.getPropertyOfType(type, name.getText()));
+          // What may be left out, or be something else as well, has a property only in one of its types.
+          for (const one of type.isUnionType() ? type.getTypes() : [type])
+            note(name.getText(), checker.getPropertyOfType(one, name.getText()));
         }
       }
     }

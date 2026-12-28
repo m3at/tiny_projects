@@ -6,12 +6,18 @@ import { create, globals } from 'webgpu';
 import { PANELS } from '../src/cockpit/panels.ts';
 import { shake } from '../src/gpu/reflect.ts';
 import { networkWgsl } from '../src/model/network.ts';
+import { expand } from '../src/shaders/expand.ts';
 import * as plain from '../src/shaders/index.ts';
 import { singlePage } from './single-page.ts';
-import { foldShaders, shortenShaders } from './wgsl.ts';
+import { abridge, foldShaders, shortenShaders } from './wgsl.ts';
 
 const TOKEN = /[A-Za-z_]\w*|\d*\.?\d[\w.]*|->|&&|\|\||<<|>>|\+\+|--|[-+*/%&|^=!<>]=|\S/g;
-const tokens = (code: string) => code.replace(/\/\/.*$/gm, '').match(TOKEN) ?? [];
+/** Without comments, and commas at the end of lists. */
+const tokens = (code: string) =>
+  code
+    .replace(/\/\/.*$/gm, '')
+    .match(TOKEN)
+    ?.filter((t, i, all) => t !== ',' || !/[)}\]]/.test(all[i + 1] ?? '')) ?? [];
 const isName = (token = '') => /^[A-Za-z_]/.test(token);
 
 test('shortened shaders differ in nothing but names', () => {
@@ -47,23 +53,58 @@ test('names stay apart, and those that something else refers to stay as they are
   expect(shared).toEqual(new Set(['uniforms', 'inner', 'strength', 'width']));
   expect(short).toEqual({
     'a.wgsl':
-      'struct d{width:f32}struct e{inner:d,strength:f32}struct f{width:f32,h:f32}' +
-      'var<uniform>uniforms:e;fn g(a:f32,b:f32)->f32{return a-b;}',
+      'struct aa{width:f32}struct ab{inner:aa,strength:f32}struct ac{width:f32,ae:f32}' +
+      'var<uniform>uniforms:ab;fn ad(a:f32,b:f32)->f32{return a-b;}',
     'b.wgsl':
       '@compute @workgroup_size(8,8)fn main(@builtin(global_invocation_id)a:vec3u)' +
-      '{let b=g(uniforms.strength,uniforms.inner.width);var c=f(b,.50);' +
-      'if(length(vec2f(b))>1.){c.h=f32(a.x);}}',
+      '{let b=ad(uniforms.strength,uniforms.inner.width);var c=ac(b,.50);' +
+      'if(length(vec2f(b))>1){c.ae=f32(a.x);}}',
   });
 });
 
-test('variables may share their name with a function, but not with what they are used along with', () => {
+test('variables get names by their place, and what they are made of keeps its own', () => {
   const code =
-    'var tile: vec2f; fn edge(x: f32) -> f32 { return x; } fn f(edge: f32) -> f32 { let tile = edge; return tile; }' +
-    'fn g(x: f32) -> f32 { let edge = edge(x); return edge; }';
+    'var tile: vec2f; fn edge(x: f32) -> f32 { return x; } fn one(edge: f32) -> f32 { let tile = edge; return tile; }' +
+    'fn two(x: f32) -> f32 { let edge = edge(x); return edge; }';
   expect(shortenShaders({ 'a.wgsl': code }, []).shaders['a.wgsl']).toBe(
-    'var tile:vec2f;fn b(a:f32)->f32{return a;}fn f(a:f32)->f32{let tile=a;return tile;}' +
-      'fn g(a:f32)->f32{let b=b(a);return b;}',
+    'var tile:vec2f;fn aa(a:f32)->f32{return a;}fn ab(a:f32)->f32{let b=a;return b;}' +
+      'fn ac(a:f32)->f32{let b=aa(a);return b;}',
   );
+});
+
+test('the page can put back whatever the build leaves out of a shader', () => {
+  const compact = (code: string) => {
+    const short = shortenShaders({ 'a.wgsl': code }, ['main']).shaders['a.wgsl'] ?? '';
+    const abridged = abridge(short);
+    expect(expand(abridged)).toBe(short);
+    return { short, abridged };
+  };
+  for (const file of globSync('src/shaders/*.wgsl')) {
+    const { short, abridged } = compact(readFileSync(file, 'utf8'));
+    expect(abridged.length, file).toBeLessThan(short.length);
+  }
+  // Names like the abbreviations, in all places, and variables that hide others or end with their block.
+  const { short, abridged } = compact(`
+    const A = 1e-3; const B1 = 0x1F; // let C = 2;
+    struct S { @location(0) V: f32, @align(16) max: f32, length: vec3f }
+    fn main(@builtin(position) A1: vec4f, @location(1) @interpolate(flat) max: u32) -> @location(0) vec4f {
+      var Z9: array<vec4f, 2>;
+      for (var i = 0; i < 2; i++) { let a = A1.x * 1e5; let A = A + a; Z9[i] = vec4f(A); }
+      for (var i = 0; i < 2; i++) { let length = length(A1) - 1.5e-3; Z9[i].x = length; }
+      var s: S; s.V = A; s.max = f32(max + 7u); s.length = vec3f(s.V);
+      switch max { case 1u: { let a = 1; } default: {} }
+      let A1 = Z9[1] + s.length.x;
+      return A1 * f32(B1);
+    }`);
+  expect(abridged).not.toMatch(/\b(?:let|vec3f|array)\b/);
+  expect(short).toMatch(
+    /fn main\(@builtin\(position\)a:vec4f,@location\(1\)@interpolate\(flat\)b:u32\)/,
+  );
+  expect(short).toMatch(
+    /for\(var d=0;d<2;d\+\+\)\{let e=a\.x\*1e5;let f=\w\w\+e;c\[d\]=vec4f\(f\);\}/,
+  );
+  expect(short).toMatch(/for\(var e=0;e<2;e\+\+\)\{let f=length\(a\)-1\.5e-3;c\[e\]\.x=f;\}/);
+  expect(() => shortenShaders({ 'a.wgsl': 'const a1 = 2;' }, [])).toThrow('"a1"');
 });
 
 test('values move to where they are used, unless that could change them', () => {
@@ -106,14 +147,19 @@ test('constants give way to their values, unless scripts refer to them', () => {
 
 test('whole numbers lose their point only where they still count as fractions', () => {
   const short = (expression: string) =>
-    shortenShaders({ 'a.wgsl': `fn f(p: f32) -> f32 { return ${expression}; }` }, ['f', 'g'])
+    shortenShaders({ 'a.wgsl': `fn main(p: f32) -> f32 { return ${expression}; }` }, ['main'])
       .shaders['a.wgsl']?.match(/return(.*);/)?.[1]
       ?.trim();
   expect(short('g(2.0, p + 1.0) * (1.0 - p)')).toBe('g(2,a+1)*(1-a)');
   expect(short('(8 - 1.0) / 2.0')).toBe('(8-1.)/2.');
+  expect(short('1.0 - 0.5 * (p - 2.0)')).toBe('1-.5*(a-2)');
   expect(short('max(1.0, 3.0) / 2.0')).toBe('max(1,3)/2.');
-  expect(short('p * 2.0 / 3.0')).toBe('a*2./3.');
+  expect(short('p * 2.0 / 3.0')).toBe('a*2/3.');
+  expect(short('p / 2.0 + 1.0 / 3.0')).toBe('a/2+1./3.');
   expect(short('bitcast<f32>(bitcast<u32>(1.0))')).toBe('bitcast<f32>(bitcast<u32>(1.))');
+  expect(short('f32(u32(p) & 7u | 1u << 2u)')).toBe('f32(u32(a)&7|1u<<2u)');
+  const constant = 'fn main() -> f32 { const whole = 5; return whole / 2.0; }';
+  expect(shortenShaders({ 'a.wgsl': constant }, ['main']).shaders['a.wgsl']).toContain('a/2.');
 });
 
 /** Every complete module, some of which take the code of the network, or the name of a panel. */
@@ -133,11 +179,7 @@ const gpu = create([]);
 async function compiler() {
   Object.assign(globalThis, globals);
   const adapter = await gpu.requestAdapter();
-  const device = await adapter?.requestDevice({
-    requiredFeatures: ['float32-filterable', 'rg11b10ufloat-renderable'].filter((feature) =>
-      adapter.features.has(feature),
-    ) as GPUFeatureName[],
-  });
+  const device = await adapter?.requestDevice();
   return async (code: string) => {
     device?.pushErrorScope('validation');
     const info = await device?.createShaderModule({ code }).getCompilationInfo();

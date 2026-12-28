@@ -2,11 +2,12 @@ import { globSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { parseSync, Visitor } from 'vite';
+import { expand } from '../src/shaders/expand.ts';
 
 export const WORD = /[A-Za-z_]\w*/g;
 const LETTERS = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-/** Brief names, the shortest first, that mean nothing to WGSL. */
-export const SHORT = [...LETTERS, ...LETTERS.flatMap((a) => LETTERS.map((b) => a + b))].filter(
+/** Brief names that mean nothing to WGSL. Single letters are for the variables and words of shaders. */
+export const SHORT = LETTERS.flatMap((a) => LETTERS.map((b) => a + b)).filter(
   (name) => !['as', 'do', 'fn', 'if', 'of'].includes(name),
 );
 
@@ -28,7 +29,7 @@ export function quotedWords(script: string) {
 
 /** The parts of the web that the app has to do with, apart from WebGPU. It needs the words of others for its own things. */
 const FAMILIAR =
-  /^(?:ARIA|Audio|BaseAudio|Biquad|DOMToken|Document|Dynamics|Element|Event|Focus|Gain|Gamepad|HTML(?:Canvas|Element|Form|Input|OrSVG)|History|Keyboard|Location|MediaQueryList|Mouse|Navigator|Node|Oscillator|ParentNode|Performance|Pointer|Resize|StereoPanner|UIEvent|URLSearch|User|ViewTransition|Wheel|Window)/;
+  /^(?:ARIA|Audio|BaseAudio|Biquad|DOMToken|Document|Dynamics|Element|Event|Focus|Fullscreen|Gain|Gamepad|HTML(?:Canvas|Element|Form|Input|OrSVG)|History|Keyboard|Location|MediaQueryList|Mouse|Navigator|Node|Oscillator|ParentNode|Performance|Pointer|Resize|StereoPanner|UIEvent|URLSearch|User|ViewTransition|Wheel|Window)/;
 const MEMBER = /^\s+(?:(?:readonly|get|set) )*([\w$]+)\??[:(<]/;
 
 /** What the properties of the language and of the web are called, by the libraries of TypeScript. */
@@ -106,7 +107,7 @@ export function shortenProperties(
   }).visit(program);
 
   const written = new Set(text.join(' ').match(WORD));
-  const inShaders = new Set([...shaders].join(' ').match(WORD));
+  const inShaders = new Set([...shaders].map(expand).join(' ').match(WORD));
   const mentioned = new Set(found.map(({ name }) => name)).union(called);
   const [unused] = entries.difference(mentioned).difference(written);
   if (unused) throw new Error(`nothing asks for the entry point "${unused}" of a shader`);

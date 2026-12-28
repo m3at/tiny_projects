@@ -17,6 +17,28 @@ export async function pipelinesReady(device: GPUDevice) {
   await Promise.all(own ?? []);
 }
 
+/** Work on pipelines in characters of shader code, which is about what the time to compile them follows. */
+const efforts = new WeakMap<GPUDevice, { asked: number; done: number }>();
+/** What even the smallest pipeline takes, in the same unit. */
+const LEAST_EFFORT = 8000;
+
+/** The effort that all pipelines requested so far take, and that of those which have compiled. */
+export const effort = (device: GPUDevice) => efforts.get(device) ?? { asked: 0, done: 0 };
+
+function counted<Pipeline>(device: GPUDevice, code: string, pipeline: Promise<Pipeline>) {
+  const sum = effort(device);
+  efforts.set(device, sum);
+  const own = LEAST_EFFORT + code.length;
+  sum.asked += own;
+  void pipeline.then(
+    () => {
+      sum.done += own;
+    },
+    () => {},
+  );
+  return pipeline;
+}
+
 /** Resolves to `pipelines`, which have just been requested, once they have compiled. */
 export async function compiled<T>(device: GPUDevice, pipelines: T) {
   await pipelinesReady(device);
@@ -83,11 +105,15 @@ class Program<Pipeline extends GPUComputePipeline | GPURenderPipeline> {
 }
 
 const compute = (device: GPUDevice, { code }: { code: string }, entryPoint: string) =>
-  device.createComputePipelineAsync({
-    label: entryPoint,
-    layout: 'auto',
-    compute: { module: device.createShaderModule({ code, label: entryPoint }), entryPoint },
-  });
+  counted(
+    device,
+    code,
+    device.createComputePipelineAsync({
+      label: entryPoint,
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code, label: entryPoint }), entryPoint },
+    }),
+  );
 
 export class ComputeKernel {
   readonly #program: Program<GPUComputePipeline>;
@@ -183,13 +209,10 @@ export type RasterOptions = {
 };
 
 export class RasterPipeline {
-  /** The entry point that colours its pixels. */
-  readonly fragment: string;
   readonly #program: Program<GPURenderPipeline>;
 
   constructor(device: GPUDevice, source: string, options: RasterOptions) {
     const { vertex = 'fullscreen', fragment, targets, buffers, ...state } = options;
-    this.fragment = fragment;
     const [v, f] = [shake(source, vertex), shake(source, fragment)];
     const stage = (entryPoint: string, { code }: { code: string }) => ({
       module: device.createShaderModule({ code, label: entryPoint }),
@@ -200,16 +223,20 @@ export class RasterPipeline {
       device,
       fragment,
       [...bindings.values()],
-      device.createRenderPipelineAsync({
-        label: fragment,
-        layout: 'auto',
-        vertex: { ...stage(vertex, v), buffers },
-        fragment: {
-          ...stage(fragment, f),
-          targets: targets.map((t) => (typeof t === 'string' ? { format: t } : t)),
-        },
-        ...state,
-      }),
+      counted(
+        device,
+        v.code + f.code,
+        device.createRenderPipelineAsync({
+          label: fragment,
+          layout: 'auto',
+          vertex: { ...stage(vertex, v), buffers },
+          fragment: {
+            ...stage(fragment, f),
+            targets: targets.map((t) => (typeof t === 'string' ? { format: t } : t)),
+          },
+          ...state,
+        }),
+      ),
     );
   }
 

@@ -23,6 +23,9 @@ fn panelPosition(at: vec2f) -> vec4f {
   return vec4f(s.x / cockpit.aspect, s.y, 0.0, dot(ray, cockpit.viewForward));
 }
 
+/// How far a place is from the middle of what is behind the pilot, where both ends of the panel meet.
+fn fromBehind(x: f32) -> f32 { return radians(180.0) / (cockpit.tangent * cockpit.scale) - abs(x); }
+
 /// Size of a pixel on the panel.
 fn panelPixel() -> f32 { return cockpit.pixel / cockpit.scale; }
 

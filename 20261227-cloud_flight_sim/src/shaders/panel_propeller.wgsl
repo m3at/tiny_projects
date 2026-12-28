@@ -74,7 +74,8 @@ fn panel(p: vec2f, edge: f32, soft: f32) -> vec3f {
     let bevel = smoothstep(-0.012, -0.004, sheet);
     color = mix(color, mirrored(normalize(vec3f(sign(p.x) * 0.7, 0.3, 0.7)), 20.0) * 0.45, bevel);
     let quilted = abs(fract(vec2f(p.x + p.y, p.x - p.y) * 5.0) - 0.5);
-    let puff = smoothstep(0.0, 0.12, 0.5 - max(quilted.x, quilted.y));
+    // Behind the pilot, two hides are sewn together.
+    let puff = smoothstep(0.0, 0.12, min(0.5 - max(quilted.x, quilted.y), 4.0 * fromBehind(p.x)));
     color = mix(color, vec3f(0.17, 0.088, 0.05) * lit(vec3f(0.0, 0.5, 0.85)) * (0.45 + 0.55 * puff),
       smoothstep(-soft, soft, sheet));
   }

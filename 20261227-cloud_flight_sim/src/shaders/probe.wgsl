@@ -2,7 +2,9 @@
 
 struct ProbeAt {
   position: vec3f,
-  // Of the aircraft, in m/s.
+  // How fast the aircraft turns to the right, in rad/s.
+  turn: f32,
+  // Its velocity in m/s.
   velocity: vec3f,
   // Acceleration in m/s² that its hardest turns and pull-ups reach.
   agility: f32,
@@ -40,6 +42,9 @@ fn archRoom() -> f32 {
   return select(-15.0, -1e3, archAhead(probeAt.position + probeAt.velocity * COMMITTED, vec3f(0.0)) >= 0);
 }
 
+/// Turns a direction on the map by an angle in radians.
+fn towardsRight(angle: f32) -> mat2x2f { return mat2x2f(cos(angle), sin(angle), -sin(angle), cos(angle)); }
+
 /// Slope of the climb that clears the land in the easiest of several turns. Land that a pull-up could
 /// still clear if it started later does not count.
 fn detourSlope() -> f32 {
@@ -51,7 +56,7 @@ fn detourSlope() -> f32 {
   var easiest = 100.0;
   for (var i = 0; i < TURNS; i++) {
     let bend = (f32(i) / f32(TURNS - 1) * 2.0 - 1.0) * stretch / radius;
-    let turn = mat2x2f(cos(bend), sin(bend), -sin(bend), cos(bend));
+    let turn = towardsRight(bend);
     var heading = probeAt.velocity.xz / speed;
     var q = p;
     var slope = -100.0;
@@ -75,13 +80,19 @@ fn probeMain() {
   let p = probeAt.position;
   let cloudAt = clipAt(toCloudSpace(p), clipLevel(p, 0.0));
   let room = archRoom();
+  let speed = length(probeAt.velocity.xz);
+  let stretch = OUTLOOK / f32(OUTLOOK_STEPS);
+  let turn = towardsRight(probeAt.turn * stretch);
   var rise = -100.0;
+  var way = probeAt.velocity;
+  var q = p;
   for (var i = 1; i <= OUTLOOK_STEPS; i++) {
-    let time = OUTLOOK * f32(i) / f32(OUTLOOK_STEPS);
-    let step = probeAt.velocity * time;
-    let height = landAt(p + step, room);
-    if (height > 0.0 && (time < ALIGNED || archAhead(p + step, vec3f(0.0)) < 0)) {
-      rise = max(rise, (height + MARGIN - altitudeAt(p)) / max(length(step.xz), 1.0));
+    let time = stretch * f32(i);
+    q += way * stretch;
+    way = vec3f(turn * way.xz, way.y).xzy;
+    let height = landAt(q, room);
+    if (height > 0.0 && (time < ALIGNED || archAhead(q, vec3f(0.0)) < 0)) {
+      rise = max(rise, (height + MARGIN - altitudeAt(p)) / max(speed * time, 1.0));
     }
   }
   let land = landAt(p, 1.0);

@@ -46,7 +46,7 @@ export const LAMPS = [
 ] as const satisfies Lamp[];
 
 /** Ends of the scales, in km/h, m/s, g and tonnes. */
-const FULL = { speed: 500, climb: 15, load: [-2, 6], tank: 6 } as const;
+const FULL = { speed: 500, climb: 30, load: [-2, 6], tank: 6 } as const;
 /** Speeds in km/h at which the tanks can be filled, and the one never to exceed. */
 const SCOOPING = [WATER.from, WATER.to].map((v) => Math.round(v * 3.6)) as [number, number];
 const FASTEST = 430;
@@ -114,7 +114,7 @@ export function drawScooper(pen: Pen, readings: Readings) {
     pen.arc(at, radius * 0.985, share(FASTEST / FULL.speed), share(1), { width: 0.006, warning: true }); // biome-ignore format: one arc
   }
   for (const dial of altitudes) drawAltimeter(pen, dial, 'M');
-  drawScale(pen, DIALS.climb, { marks: 6, minor: 5, name: 'M/S', count: (i) => Math.abs(i - 3) * 5 }); // biome-ignore format: a row of dials
+  drawScale(pen, DIALS.climb, { marks: 6, minor: 5, name: 'M/S', count: (i) => Math.abs(i - 3) * 10 }); // biome-ignore format: a row of dials
   drawScale(pen, DIALS.load, { marks: 4, minor: 4, name: 'G', count: (i) => i * 2 - 2 });
   for (const dial of torques)
     drawScale(pen, dial, { marks: 4, minor: 5, name: '', count: (i) => (i % 2 ? '' : i * 25) });

@@ -87,7 +87,7 @@ fn pathStrand(piece: u32, strand: u32) -> Strand {
   if (strand < WINGTIPS) {
     // Moist air near clouds condenses at a mere tug on the stick.
     let moist = moistness(p, 350.0);
-    let pull = smoothstep(2.6 - 1.3 * moist, 5.5 - 2.5 * moist, craft.load * mix(1.7, 1.0, craft.jet));
+    let pull = smoothstep(2.6 - 1.3 * moist, 5.5 - 2.5 * moist, abs(craft.load) * mix(1.7, 1.0, craft.jet));
     p += right * hand * craft.tip.x + up * craft.tip.y + (right * hand * sway.x + up * sway.y) * 0.11 * min(age, 12.0) - up * age * 0.8;
     radius = 0.06 + 0.07 * age;
     depth = 1.0 * pull * exp(-age / 14.0);

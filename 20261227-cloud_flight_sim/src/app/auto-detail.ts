@@ -1,11 +1,7 @@
 import { clamp } from '../math.ts';
+import type { Quality } from '../render/quality.ts';
 
-/** GPU time per frame in ms above which frames may soon be missed at 60 Hz, and what to aim for then. */
-const HIGH_MS = 13.5;
-const AIM_MS = 12;
-/** GPU time that leaves room for more than the normal resolution. */
-const IDLE_MS = 6.5;
-/** Frames in a row above `HIGH_MS` that call for less work, and how many ahead a rise is foreseen. */
+/** Frames in a row with too much GPU time that call for less work, and how many ahead a rise is foreseen. */
 const FRAMES = 6;
 const AHEAD = 10;
 /** One step up. Larger ones could be seen, and what a small one costs is easy to foresee. */
@@ -19,12 +15,14 @@ const PROOF = 12;
 
 /** Seconds over which late frames are counted. */
 const WINDOW = 4;
-/** Longer than one refresh at 60 Hz, in seconds. */
-const LATE = 0.025;
+/** Seconds after which the eye misses a frame. Two refreshes at 90 Hz or three at 120 Hz are longer. */
+const LATE = 0.021;
 /** Longer still means that the page was hidden or the machine asleep. */
 const GAP = 0.25;
 /** Share of late frames that calls for less work. */
 const TOLERATED = 0.02;
+/** Share that is no accident. */
+const MANY = 0.2;
 const LOWEST = 0.6;
 /** Shares of the normal resolution at which the density of what is made of triangles falls, and is restored. */
 const COARSE = [0.8, 0.95] as const;
@@ -32,13 +30,15 @@ const COARSE = [0.8, 0.95] as const;
 /**
  * Chooses the internal resolution, so that no frame is missed. GPU time tells early when a view gets too
  * demanding. But it does not include what other programs ask of the GPU, so frames that arrive late count,
- * too. And a GPU with time to spare slows its clock, so easy frames take longer than they need to.
+ * too. And a GPU with time to spare slows its clock, so easy frames take longer than they need to. Where that
+ * leaves nothing to learn from GPU time, or it is unknown, only late frames count.
  */
 export class AutoDetail {
   scale: number;
   /** Whether to draw what is made of triangles with fewer pixels, too. It does not depend on `scale`. */
   coarse = false;
   readonly #normal: number;
+  readonly #budget: Quality['budget'];
   #ms = 0;
   /** Frames in a row that took too long. */
   #high = 0;
@@ -51,7 +51,8 @@ export class AutoDetail {
   #window = { time: 0, frames: 0, late: 0 };
   #wasLate = false;
 
-  constructor(scale: number) {
+  constructor(scale: number, budget: Quality['budget']) {
+    this.#budget = budget;
     this.scale = scale;
     this.#normal = scale;
   }
@@ -71,17 +72,20 @@ export class AutoDetail {
     this.#rest -= seconds;
     const soon = ms + Math.max(ms - (this.#ms || ms), 0) * AHEAD;
     this.#ms = ms;
-    this.#high = soon > HIGH_MS ? this.#high + 1 : 0;
+    const { high, aim } = this.#budget;
+    this.#high = soon > high ? this.#high + 1 : 0;
+    const blind = ms === 0 || high === Number.POSITIVE_INFINITY;
 
     const before = this.scale;
-    if (this.#isLate(seconds)) {
+    if (this.#isLate(seconds, blind)) {
       this.#lower(0.88, PAUSE.afterLateness);
     } else if (this.#high >= FRAMES && this.#since > SETTLE) {
-      this.#lower(clamp(Math.sqrt(AIM_MS / soon), 0.9, 0.97), PAUSE.afterLoad);
+      this.#lower(clamp(Math.sqrt(aim / soon), 0.9, 0.97), PAUSE.afterLoad);
     } else if (this.#rest <= 0 && this.#hasRoom(ms)) {
-      this.scale = Math.min(before * STEP, before < this.#normal ? this.#normal : 4);
+      this.scale = Math.min(before * STEP, before < this.#normal ? this.#normal : highest);
       this.#sinceStep = 0;
-      this.#rest = PAUSE.afterStep;
+      // Late frames take a while to tell.
+      this.#rest = blind ? 2 * WINDOW : PAUSE.afterStep;
     }
     this.scale = Math.min(this.scale, highest);
     if (this.scale === before) return false;
@@ -91,23 +95,24 @@ export class AutoDetail {
     return true;
   }
 
-  /** One bad moment may be anything, such as another program starting. Two in a row are not. */
-  #isLate(seconds: number) {
+  /** One bad moment may be anything, such as another program starting. Two in a row are not, nor is a very bad one. */
+  #isLate(seconds: number, blind: boolean) {
     const count = this.#window;
     count.time += seconds;
     count.frames++;
     if (seconds > LATE) count.late++;
     if (count.time < WINDOW) return false;
     const late = count.late > count.frames * TOLERATED;
-    const again = late && this.#wasLate;
+    const again = late && (this.#wasLate || (blind && count.late > count.frames * MANY));
     this.#wasLate = late;
     this.#window = { time: 0, frames: 0, late: 0 };
     return again;
   }
 
   #hasRoom(ms: number) {
-    if (this.scale >= this.#normal) return ms > 0 && ms < IDLE_MS;
-    return ms * STEP * STEP < AIM_MS;
+    const { aim, idle } = this.#budget;
+    if (this.scale >= this.#normal) return ms > 0 && ms < idle;
+    return ms * STEP * STEP < aim;
   }
 
   #lower(factor: number, pause: number) {

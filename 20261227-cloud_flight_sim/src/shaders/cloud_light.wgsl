@@ -1,5 +1,5 @@
-// Optical depth from every coarse voxel towards the sun, the zenith and the ground. A slice of
-// the volume is refreshed each frame; the sun and the clouds move slowly enough not to notice.
+// Optical depth from every coarse voxel towards the sun, the zenith and the ground. Some of its
+// bricks are refreshed each frame; the sun and the clouds move slowly enough not to notice.
 
 var volumeOut: texture_storage_3d<rgba16float, write>;
 

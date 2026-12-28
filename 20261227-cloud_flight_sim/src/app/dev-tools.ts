@@ -8,6 +8,7 @@ import { stormCells } from '../render/storm.ts';
 import { AIRFRAMES, type AircraftModel, type Airframe } from '../sim/airframe.ts';
 import type { Controls } from '../sim/control.ts';
 import { type Aircraft, bodyAxes, instruments } from '../sim/flight.ts';
+import type { FlightSound } from './audio.ts';
 import type { CameraRig } from './camera.ts';
 import type { Settings } from './settings.ts';
 
@@ -19,8 +20,9 @@ type Host = {
   appear: (position: Vec3, heading: number) => void;
   settings: Settings;
   resolution: () => [number, number];
-  /** Flies and draws one frame. */
-  fly: (dt: number, controls: Controls) => Aircraft;
+  /** Flies, draws and sounds one frame, seen by `film` instead of the camera of the game if that is given. */
+  fly: (dt: number, controls: Controls, film?: (view: View, craft: Aircraft) => View) => Aircraft;
+  sound: FlightSound;
   /** Starts over with the aircraft of the settings and a changed state. */
   begin: (changes: Partial<Aircraft>) => void;
   camera: CameraRig;
@@ -122,6 +124,11 @@ const towards = (azimuth: number, height: number): Vec3 => [
 /** Adds `window.sim` for scripted captures. Only loaded by the dev server. */
 export function exposeDevTools(host: Host) {
   const { renderer, device, draw, stop, settings } = host;
+
+  const everything = async () => {
+    await renderer.complete();
+    await renderer.rest;
+  };
 
   /** The camera and the aircraft at a time after the final frame. */
   const place = (p: Pose, seconds: number) => {
@@ -237,7 +244,7 @@ export function exposeDevTools(host: Host) {
   const sim = {
     /** Moves the running flight, as tools/tour.ts does. The great storm stands at the origin. */
     async visit(at: Vec3, heading: number, changes: Partial<Settings>) {
-      await renderer.complete();
+      await everything();
       Object.assign(settings, changes);
       host.appear(at, heading);
       restart();
@@ -252,7 +259,7 @@ export function exposeDevTools(host: Host) {
     }),
     /** Renders a converged still. Unspecified parameters keep their previous value. */
     async shoot(changes: Partial<Pose>, frames = 48) {
-      await renderer.complete();
+      await everything();
       stop();
       document.body.classList.add('bare');
       Object.assign(pose, changes);
@@ -276,7 +283,7 @@ export function exposeDevTools(host: Host) {
     },
     /** Begins a scripted flight, whose frames `fly` draws. */
     async begin(start: Partial<Start>) {
-      await renderer.complete();
+      await everything();
       stop();
       document.body.classList.add('bare');
       const { at = [0, 300, 0], heading = 0, pitch = 0, bank = 0, tank = 0 } = start;
@@ -307,5 +314,5 @@ export function exposeDevTools(host: Host) {
       return { ...instruments(craft), load, immersion, impact, tank, flow, power, sea, slope };
     },
   };
-  Object.assign(window, { sim });
+  Object.assign(window, { sim, host });
 }

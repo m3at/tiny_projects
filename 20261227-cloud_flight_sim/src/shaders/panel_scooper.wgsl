@@ -2,10 +2,12 @@
 // posts between the panes, and the bow ahead.
 
 // Where one sheet of the panel ends and the next begins.
-const CUTS = array<f32, 8>(-1.5, -0.86, -0.665, 0.42, 0.8, 0.95, 1.52, 2.4);
+const CUTS = array<f32, 11>(-3.4, -2.4, -1.5, -0.86, -0.665, 0.42, 0.8, 0.95, 1.52, 2.4, 3.4);
+/// Where the wall behind the seats begins on both sides.
+const WALL = 3.4;
 
-/// Height of the padded shield over the panel, which goes on as the sill of the side windows.
-fn brow(x: f32) -> f32 { return 0.385 - 0.09 * smoothstep(0.75, 1.5, abs(x - 0.4)); }
+/// Height of the padded shield over the panel, which goes on as the sill of the side windows, up to the wall.
+fn brow(x: f32) -> f32 { return select(0.385 - 0.09 * smoothstep(0.75, 1.5, abs(x - 0.4)), -1e3, abs(x) > WALL + 0.01); }
 
 /// Light from small lamps under the shield, once the day gets dark.
 fn flood(edge: f32) -> vec3f { return vec3f(1.0, 0.6, 0.3) * 0.32 * falloff(0.05, 0.35, cockpit.skylight.g) * exp(4.0 * edge); }
@@ -58,6 +60,19 @@ fn bow(p: vec2f, edge: f32, soft: f32) -> vec4f {
   return vec4f(color, 1.0) * cover;
 }
 
+/// The wall behind the seats: ribbed enamel in the shade, with the way to the cabin.
+fn bulkhead(p: vec2f, soft: f32) -> vec3f {
+  let door = roundedBox(vec2f(fromBehind(p.x), p.y + 2.0), vec2f(0.46, 2.95), 0.2);
+  let rib = fract(p.y / 0.3) - 0.5;
+  let bend = falloff(0.05, 0.08, abs(rib)) * sign(rib) * smoothstep(0.1, 0.12, door);
+  let frame = clamp((door - 0.03) / 0.03, -1.0, 1.0);
+  let rim = 1.0 - smoothstep(0.8, 1.0, abs(frame));
+  let normal = normalize(vec3f(0.0, 0.7 * bend * (1.0 - rim) + 0.5 * frame * rim, -1.0));
+  let light = 0.9 * smoothstep(-1.2, 0.6, p.y) * smoothstep(0.0, 0.05, abs(p.x) - WALL);
+  let cabin = vec3f(0.025) * cockpit.skylight * smoothstep(-1.0, 0.8, p.y);
+  return mix(cabin, enamel(p, normal, -0.3) * light, smoothstep(-soft, soft, door));
+}
+
 fn outside(p: vec2f, edge: f32, soft: f32) -> vec4f {
   var color = vec4f(0.0);
   if (p.y < 0.62) { color = bow(p, edge, soft); }
@@ -67,8 +82,7 @@ fn outside(p: vec2f, edge: f32, soft: f32) -> vec4f {
   color = post(color, p, p.x + 0.98 + 0.3 * rise, 0.042, soft);
   color = post(color, p, p.x - 1.85 - 0.3 * rise, 0.042, soft);
   color = post(color, p, abs(p.x) - 2.6 - 0.1 * rise, 0.05, soft);
-  // The bulkhead behind the seats.
-  color = mix(color, vec4f(vec3f(0.035) * cockpit.skylight, 1.0), falloff(-soft, soft, 3.4 - abs(p.x)));
+  if (abs(p.x) > WALL - soft) { color = mix(color, vec4f(bulkhead(p, soft), 1.0), smoothstep(-soft, soft, abs(p.x) - WALL)); }
   // The compass on the middle post.
   let c = p - vec2f(0.785, 0.97);
   let housing = roundedBox(c, vec2f(0.073, 0.05), 0.018);
@@ -99,9 +113,9 @@ fn panel(p: vec2f, edge: f32, soft: f32) -> vec3f {
     return vec3f(0.028, 0.029, 0.031) * creased * lit(normal) + mirrored(normal, 9.0) * 0.022;
   }
   // Sheets side by side, each with its own screws.
-  var left = -9.0;
-  var right = CUTS[0];
-  for (var i = 0; i < 7; i++) {
+  var left = CUTS[0];
+  var right = CUTS[1];
+  for (var i = 1; i < 10; i++) {
     if (p.x > CUTS[i]) { left = CUTS[i]; right = CUTS[i + 1]; }
   }
   let foot = -0.235;

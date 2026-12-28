@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import * as quat from '../linear/quat.ts';
 import * as vec3 from '../linear/vec3.ts';
+import { clamp } from '../math.ts';
 import { type Airflow, airloads, type Deflections } from './aerodynamics.ts';
 import { AIRFRAMES } from './airframe.ts';
 import { cessna } from './cessna.ts';
@@ -12,6 +13,7 @@ import {
   createAircraft,
   instruments,
   stepFlight,
+  successor,
 } from './flight.ts';
 import type { Plane } from './hull.ts';
 
@@ -154,12 +156,46 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
     expect(Math.abs(after.altitude - 1500)).toBeLessThan(60);
   });
 
+  test('a turn goes on for a minute with the stick let go', () => {
+    const turn = (conditions: Conditions) => {
+      const craft = cruise();
+      while (instruments(craft).bank < 0.7) fly(craft, { roll: 0.5 }, 1 / 60, conditions);
+      const before = fly(craft, {}, 3, conditions);
+      const after = fly(craft, {}, 60, conditions);
+      return { rolled: after.bank - before.bank, climbed: after.altitude - before.altitude };
+    };
+    const helped = turn(assisted);
+    expect(Math.abs(helped.rolled)).toBeLessThan(2 * degrees);
+    expect(Math.abs(helped.climbed)).toBeLessThan(15);
+    // Without it, the wings may level by themselves, but it must not end in a spiral dive.
+    const alone = turn(manual);
+    expect(alone.rolled).toBeLessThan(1 * degrees);
+    expect(alone.climbed).toBeGreaterThan(-300);
+  });
+
   test('assist keeps a climb', () => {
     const craft = cruise(3000);
     const { slope } = fly(craft, { pitch: 0.5, throttle: 1 }, 1.5, assisted);
     const settled = fly(craft, { throttle: 1 }, 1, assisted).slope;
     expect(settled).toBeGreaterThan(slope * 0.9);
     expect(fly(craft, { throttle: 1 }, 5, assisted).slope).toBeCloseTo(settled, 1);
+  });
+
+  test.each([-0.2, 0.2])('assist keeps the bank of a turn along a slope of %d', (slope) => {
+    const craft = cruise(3000);
+    const { speed } = airframe.cruise;
+    craft.attitude = quat.fromAttitude(0, slope, -0.8);
+    craft.velocity = vec3.scale(bodyAxes(craft.attitude).forward, speed);
+    const { bank } = fly(craft, { throttle: slope > 0 ? 1 : 0.2 }, 15, assisted);
+    expect(bank).toBeGreaterThan(0.75);
+    expect(bank).toBeLessThan(0.85);
+  });
+
+  test('assist ends a climb that takes more power than the pilot asks for', () => {
+    const craft = cruise();
+    fly(craft, { pitch: 0.4, throttle: 0 }, 1, assisted);
+    fly(craft, { throttle: 0 }, 50, assisted);
+    expect(Math.abs(fly(craft, { throttle: 0 }, 5, assisted).climb)).toBeLessThan(0.5);
   });
 
   test('turns over and over for as long as the stick is held', () => {
@@ -178,12 +214,35 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
     expect(turned).toBeGreaterThan(inverted ? 3 * Math.PI : 2);
   });
 
+  test('a held roll goes all the way round above the sea', () => {
+    const craft = cruise();
+    let slowest = 9;
+    fly(craft, { roll: 1 }, 1.5, overSea);
+    for (let i = 0; i < 60 * 8; i++) {
+      fly(craft, { roll: 1 }, 1 / 60, overSea);
+      slowest = Math.min(slowest, -craft.rates[2]);
+    }
+    expect(slowest).toBeGreaterThan(0.8 * airframe.limits.roll);
+  });
+
+  test('assist gives in to a stick held back as far as the speed lasts, without nodding', () => {
+    const craft = cruise(3000);
+    fly(craft, { pitch: 0.5, throttle: 0 }, 60, assisted);
+    let [least, most] = [9, -9];
+    for (let i = 0; i < 60 * 5; i++) {
+      fly(craft, { pitch: 0.5, throttle: 0 }, 1 / 60, assisted);
+      [least, most] = [Math.min(least, craft.load), Math.max(most, craft.load)];
+    }
+    expect(most - least).toBeLessThan(0.2);
+  });
+
   test('assist never stalls, however it is pulled about', () => {
     const craft = cruise(4000);
     let stalled = 0;
     for (let i = 0; i < 60 * 60; i++) {
       const roll = Math.sign(Math.sin(i / 70));
-      fly(craft, { pitch: 1, roll: i % 400 < 60 ? roll : 0, throttle: 0 }, 1 / 60, assisted);
+      const input = { roll: i % 400 < 60 ? roll : 0, yaw: i % 900 < 200 ? 1 : 0, throttle: 0 };
+      fly(craft, { pitch: 1, ...input }, 1 / 60, assisted);
       if (craft.stalled) stalled++;
     }
     expect(stalled).toBe(0);
@@ -197,6 +256,18 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
     const state = fly(craft, { throttle: 0 }, 60, assisted);
     expect(Math.abs(state.slope)).toBeLessThan(0.1);
     expect(Math.abs(state.bank)).toBeLessThan(0.1);
+    expect(craft.recovering).toBe(false);
+  });
+
+  test('assist gives the wings back to a pilot who steers with speed to spare', () => {
+    const craft = cruise(3000);
+    craft.velocity = vec3.scale(bodyAxes(craft.attitude).forward, 15);
+    fly(craft, {}, 1 / 60, assisted);
+    expect(craft.recovering).toBe(true);
+    for (let i = 0; i < 600; i++) {
+      const roll = clamp((0.6 - instruments(craft).bank) * 2, -0.5, 0.5) || 0.01;
+      fly(craft, { roll, throttle: 1 }, 1 / 60, assisted);
+    }
     expect(craft.recovering).toBe(false);
   });
 
@@ -232,8 +303,9 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
       const craft = cruise(height);
       let lowest = height;
       for (let i = 0; i < 40; i++) {
-        // Rolls for a moment now and then, as a player would.
-        const input = { pitch: i % 8 < 5 ? -0.6 : 0, roll: i % 8 === 1 ? roll : 0, throttle };
+        // Rolls one way and back now and then, as a player would.
+        const side = i % 16 === 1 ? roll : i % 16 === 9 ? -roll : 0;
+        const input = { pitch: i % 8 < 5 ? -0.6 : 0, roll: side, throttle };
         const state = fly(craft, input, 0.5, overSea);
         expect(state.hit).toBeUndefined();
         lowest = Math.min(lowest, state.lowest);
@@ -266,6 +338,19 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
     }
   });
 
+  test('takes over the flight path of an aircraft that flies nose-high', () => {
+    const slow = createAircraft([0, 900, 0], 0, { power: 0.3, speed: 50 });
+    slow.attitude = quat.fromAttitude(0, 0.6, -0.5);
+    slow.velocity[1] = -3;
+    const next = successor(slow, AIRFRAMES.jet, airframe);
+    const { climb, speed, heading, bank } = instruments(next);
+    expect(climb).toBeLessThan(0);
+    expect(climb).toBeGreaterThan(-5);
+    expect(speed).toBeCloseTo(airframe.cruise.speed);
+    expect(Math.cos(heading)).toBeGreaterThan(0.99);
+    expect(bank).toBeCloseTo(0.5, 1);
+  });
+
   test('without assist and hands off, it flies smoothly at any power', () => {
     for (const throttle of [0.3, 0.6, 1]) {
       const craft = cruise();
@@ -279,13 +364,21 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
     }
   });
 
+  test('rounding does no harm on its side', () => {
+    const craft = cruise();
+    craft.attitude = quat.normalize(
+      quat.multiply(quat.fromAttitude(1e-4), quat.fromAxisAngle([0, 0, 1], -Math.PI / 2)),
+    );
+    expect(Math.abs(bodyAxes(craft.attitude).right[1])).toBeGreaterThan(1);
+    expect(fly(craft, {}, 1, assisted).altitude).toBeGreaterThan(1000);
+  });
+
   test('assist climbs over land that rises ahead', () => {
-    // A ridge with flanks of 35 degrees, seen the way probe.wgsl sees it, as high as speed alone
-    // would nearly carry the aircraft.
-    const top = airframe.hull ? (0.73 * airframe.cruise.speed ** 2) / (2 * GRAVITY) : 900;
+    // A ridge with flanks of 35 degrees, seen the way probe.wgsl sees it.
+    const top = airframe.hull ? 500 : 900;
     const height = (z: number) => Math.max(top - Math.abs(z + 5000) * 0.7, 0);
     const craft = cruise(60);
-    let clearance = Number.POSITIVE_INFINITY;
+    let [clearance, slowest] = [1e9, 1e9];
     while (craft.position[2] > -9000) {
       const [, y, z] = craft.position;
       let rise = -100;
@@ -294,25 +387,28 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
         const land = height(z + ahead);
         if (land > 0) rise = Math.max(rise, (land + 45 - y) / Math.max(Math.abs(ahead), 1));
       }
-      fly(craft, {}, 1 / 60, { ...assisted, ground: height(z), rise });
+      const { speed } = fly(craft, {}, 1 / 60, { ...assisted, ground: height(z), rise });
+      slowest = Math.min(slowest, speed);
       clearance = Math.min(clearance, craft.position[1] - height(craft.position[2]));
     }
     expect(clearance).toBeGreaterThan(5);
+    // The engine does a part of the work.
+    expect(slowest).toBeGreaterThan(airframe.cruise.speed * 0.55);
     // It did not ask the pilot for the climb, so it ends it as well.
     expect(fly(craft, {}, 15, assisted).climb).toBeCloseTo(0, 0);
   });
 
-  test('assist leaves a turn alone that leads around the land', () => {
-    const turn = (detour: number) => {
+  test('assist leaves a turn alone that leads around the land, as long as the pilot steers', () => {
+    const turn = (detour: number, pitch = 0.4) => {
       const craft = cruise();
       while (instruments(craft).bank < 0.8) fly(craft, { roll: 1 }, 1 / 60, assisted);
       const { altitude } = instruments(craft);
       return (
-        fly(craft, { pitch: 0.4 }, 1 / response, { ...assisted, rise: 1, detour }).altitude -
-        altitude
+        fly(craft, { pitch }, 1 / response, { ...assisted, rise: 1, detour }).altitude - altitude
       );
     };
     expect(turn(-100)).toBeCloseTo(turn(-99), 3);
+    expect(turn(-100, 0)).toBeGreaterThan(turn(-100) + (airframe.hull ? 3 : 10));
     expect(turn(1)).toBeGreaterThan(turn(-100) + (airframe.hull ? 3 : 10));
   });
 
@@ -322,6 +418,12 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
     const coasting = fly(cruise(), { throttle: 0 }, 8).speed;
     expect(coasting).toBeLessThan(speed);
     expect(fly(cruise(), { throttle: 0, brake: 1 }, 8).speed).toBeLessThan(coasting * 0.9);
+  });
+
+  test('loses its speed within seconds once the engine idles, and keeps its height', () => {
+    const { speed, altitude } = fly(cruise(), { throttle: 0 }, 10, assisted);
+    expect(speed).toBeLessThan(0.65 * airframe.cruise.speed);
+    expect(altitude).toBeGreaterThan(1480);
   });
 
   test('clouds shake the aircraft but do not throw it off course', () => {
@@ -390,6 +492,29 @@ describe.each(Object.entries(AIRFRAMES))('%s', (name, airframe) => {
       expect(instruments(craft).speed).toBeLessThan(1200);
     }
   });
+
+  if (name === 'jet') {
+    test('a slow turn just above the sea is steady', () => {
+      const craft = cruise(300);
+      fly(craft, { roll: 0.6, throttle: 0 }, 40, overSea);
+      let [least, most] = [9, -9];
+      for (let i = 0; i < 300; i++) {
+        fly(craft, { roll: 0.6, throttle: 0 }, 1 / 60, overSea);
+        [least, most] = [Math.min(least, craft.load), Math.max(most, craft.load)];
+      }
+      expect(most - least).toBeLessThan(0.5);
+    });
+
+    test('the nose goes down nearly as willingly as up', () => {
+      const [up, down] = [0.95, -0.95].map((pitch) => {
+        const craft = cruise(3000);
+        fly(craft, { pitch }, 0.3, assisted);
+        return craft.rates[0] / degrees;
+      });
+      expect(up).toBeGreaterThan(70);
+      expect(down).toBeLessThan(-40);
+    });
+  }
 
   // What only the trainer does.
   if (name !== 'propeller') return;

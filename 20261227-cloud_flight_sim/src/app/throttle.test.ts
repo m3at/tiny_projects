@@ -13,16 +13,23 @@ function lever(hasAfterburner = true) {
     drop: false,
   };
   const throttle = new Throttle();
+  let doubles = 0;
   const press = (faster: boolean, slower: boolean, seconds: number, flying = true) => {
     for (let i = 0; i < Math.round(seconds * 60); i++) {
-      throttle.update(controls, { faster, slower }, { flying, hasAfterburner }, 1 / 60);
+      const twice = throttle.update(
+        controls,
+        { faster, slower },
+        { flying, hasAfterburner },
+        1 / 60,
+      );
+      if (twice) doubles++;
     }
   };
   const hold = (change: number, seconds: number) => press(change > 0, change < 0, seconds);
   const doubleTap = () => {
     for (const change of [1, 0, 1, 0]) hold(change, 0.08);
   };
-  return { controls, press, hold, doubleTap };
+  return { controls, press, hold, doubleTap, doubles: () => doubles };
 }
 
 test('holding reaches full power, never the afterburner', () => {
@@ -55,9 +62,13 @@ test('slower puts the afterburner out and goes on to reduce power', () => {
   expect(controls).toMatchObject({ throttle: 0, brake: 1 });
 });
 
-test('without an afterburner a double tap is just two taps', () => {
-  const { controls, doubleTap } = lever(false);
+test('without an afterburner a double tap is only reported', () => {
+  const { controls, hold, doubleTap, doubles } = lever(false);
+  hold(1, 0.1);
+  hold(0, 0.5);
+  expect(doubles()).toBe(0);
   doubleTap();
+  expect(doubles()).toBe(1);
   expect(controls.afterburner).toBe(false);
   expect(controls.throttle).toBeLessThan(0.7);
 });

@@ -58,7 +58,7 @@ const SAMPLES = 4;
 const HDR: GPUTextureFormat = 'rgba16float';
 const DEPTH: GPUTextureFormat = 'depth32float';
 /** Load factors at which vapour starts and is fully developed. */
-const VAPOUR_LOAD = { from: 3.5, to: 7.5 };
+const VAPOUR_LOAD = { from: 4.5, to: 9.5 };
 /** Speeds in m/s between which the vapour cone builds up, and between which it is shed again. */
 const CONE_SPEED = { build: [283, 300], shed: [308, 326] } as const;
 
@@ -176,7 +176,7 @@ export class AircraftRenderer {
   /** Refreshes a part of the panorama, or all of it at once. */
   reflect(recorder: Recorder, world: Resources, whole: boolean) {
     if (!this.#additions) return;
-    const pass = recorder.compute('reflectionsMain');
+    const pass = recorder.compute('aircraft reflections');
     const { reflections } = this.views as { reflections: GPUTextureView };
     const [width, height] = PANORAMA;
     const rows = whole ? height / 8 : 1;

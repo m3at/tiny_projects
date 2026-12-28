@@ -1,28 +1,37 @@
 import { type Ambience, FlightSound } from './app/audio.ts';
 import { AutoDetail } from './app/auto-detail.ts';
 import { CameraRig } from './app/camera.ts';
-import { type Command, Input } from './app/input.ts';
-import { DETAIL_SCALE, HOURS, parseSettings, WEATHER } from './app/settings.ts';
-import { Interface } from './app/ui.ts';
+import type { DesktopInterface } from './app/desktop-ui.ts';
+import type { Command, Input } from './app/input.ts';
+import { followLoading } from './app/loading.ts';
+import { DETAIL_SCALE, HOURS, type Settings, WEATHER } from './app/settings.ts';
+import type { Interface, State, Topic } from './app/ui.ts';
 import { drawCockpit } from './cockpit/cockpit.ts';
-import { GpuUnavailable, requestGpu } from './gpu/context.ts';
+import { GpuUnavailable, report, requestGpu } from './gpu/context.ts';
+import { activity } from './gpu/work.ts';
 import type { Vec3 } from './linear/vec3.ts';
 import * as vec3 from './linear/vec3.ts';
 import { clamp, ramp } from './math.ts';
 import weights from './model/weights.json';
 import { moonDirection, sunDirection } from './render/celestial.ts';
 import { craterOf, islandsAround } from './render/islands.ts';
+import type { Quality } from './render/quality.ts';
 import { Renderer, type Scene, type View } from './render/renderer.ts';
 import type { Conditions as Weather } from './render/tempest.ts';
 import { SCOOPING } from './sim/afloat.ts';
-import { AIRFRAMES, MODELS } from './sim/airframe.ts';
-import { PRESSING } from './sim/assist.ts';
+import { AIRFRAMES, type Airframe } from './sim/airframe.ts';
+import { PRESSING, skims } from './sim/assist.ts';
 import { type Controls, GRAVITY } from './sim/control.ts';
-import { bodyAxes, createAircraft, instruments, stepFlight, successor } from './sim/flight.ts';
+import {
+  type Aircraft,
+  bodyAxes,
+  createAircraft,
+  instruments,
+  stepFlight,
+  successor,
+} from './sim/flight.ts';
 import { learnSlope, type Plane } from './sim/hull.ts';
 
-/** Pixels per CSS pixel for aircraft and trees when time is short. */
-const COARSE_DENSITY = 1.4;
 /** Height of the aircraft's centre above whatever it touches, in metres, unless it can land. */
 const CLEARANCE = 3;
 /** Height at which a flight begins, and those above the surface at which it goes on after a crash. */
@@ -30,6 +39,8 @@ const START = { high: 1500, low: 140 };
 const AGAIN = { high: 900, low: 180 };
 /** Metres under water at which the bottom may already touch a hull. */
 const SHALLOW = 4;
+/** Tightest turn in g by which assist counts on getting around the land: harder ones cost too much speed. */
+const HARDEST = 16;
 /** Hours that pass per second while the clock runs. */
 const CLOCK_PACE = 0.03;
 /** How much rougher the great storm gets than an ordinary cloud. */
@@ -38,27 +49,76 @@ const STORM_TURBULENCE = 2;
 const SPRAY_FADE = 0.35;
 /** Seconds to look at where the aircraft crashed into the sea. */
 const SINKING = 1.6;
+/** Engine power that reversed propellers look and sound like. */
+const REVERSED = 0.35;
+/** Seconds that a warning stays, since an aircraft held at the edge of a stall goes in and out of it. */
+const WARNING = 1.5;
 /** Seconds of flying after which the essential controls fade from view. */
 const HINT_SECONDS = 10;
 /** Milliseconds after which the flight begins even if some effects are not ready. */
 const PATIENCE = 12000;
+const RETRIED = 'retried';
+/** Whether the page has started again with less, which it remembers while its tab is open, where browsers let it. */
+function retried(now = false) {
+  try {
+    if (now) sessionStorage[RETRIED] = true;
+    return !!sessionStorage[RETRIED];
+  } catch {
+    return false;
+  }
+}
 
-const settings = parseSettings(location.search);
-const ui = new Interface(settings);
+/** What a page adds to the game: how it looks, how it is controlled, and how much it asks of the GPU. */
+export type Page = {
+  settings: Settings;
+  quality: Quality;
+  ui: Interface &
+    Partial<Pick<DesktopInterface, 'describe' | 'setOnPanel' | 'shiftHour' | 'tellPower'>>;
+  input: Pilot;
+  /** What to do about a browser without WebGPU. */
+  advice: string;
+  /** Once all is ready, resolves when the player wants to begin. */
+  invite?: () => Promise<void>;
+  /** Carries out what concerns nothing but the page and its settings. */
+  run?: (command: PageCommand) => void;
+};
+export type PageCommand = Exclude<Command, 'camera' | 'pause' | 'lost' | 'recentre'>;
 
-async function start() {
+/** The hands on the controls. */
+type Pilot = Pick<Input, 'controls' | 'look' | 'onCommand' | 'recentre'> &
+  Partial<Pick<Input, 'source' | 'zoom' | 'clock' | 'power' | 'onZoom'>> & {
+    update(
+      dt: number,
+      options: Parameters<Input['update']>[1] & { craft: Aircraft; airframe: Airframe },
+    ): boolean;
+  };
+
+async function start({ settings, quality: usual, ui, input, invite, run }: Page) {
   const { canvas } = ui;
 
   const device = await requestGpu();
+  const loading = followLoading();
   let running = true;
-  void device.lost.then(() => {
+  /** What it was doing, in case it fails. */
+  let stage = 'preparing';
+  const { lighter } = usual;
+  const quality = (retried() && lighter) || usual;
+  void device.lost.then(({ message }) => {
     running = false;
     sound.suspend();
-    ui.fail('The graphics device stopped. Reload to continue.');
+    if (lighter && !retried() && retried(true)) {
+      location.reload();
+      return;
+    }
+    const seconds = (performance.now() / 1000).toFixed(1);
+    ui.fail('The graphics device stopped.', undefined, [
+      ...[`While ${stage}, after ${seconds} s`, message, `GPU: ${activity()}`, ...report],
+    ]);
   });
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
   const format = navigator.gpu.getPreferredCanvasFormat();
-  const renderer = new Renderer(device, format, weights);
+  const renderer = new Renderer(device, format, weights, quality);
+  loading.follow(() => renderer.progress);
   const sound = new FlightSound();
   sound.enabled = settings.sound === 'on';
   // The next frame wakes it.
@@ -73,13 +133,18 @@ async function start() {
   let waiting = false;
   let paused = false;
   let lostController = false;
-  const autoDetail = new AutoDetail(DETAIL_SCALE.auto);
+  const autoDetail = new AutoDetail(DETAIL_SCALE.auto, quality.budget);
   let spin = 0;
+  /** Seconds for which the player has flown. */
+  let flown = 0;
   /** How deep the hull was in the water a moment ago. It skips from crest to crest, but its spray goes on. */
   let dipped = 0;
-  /** Seconds since the hull last touched water, and since the tanks last took some in. */
+  /** Seconds since the hull last touched water or sand, and since the tanks last took some in. */
   let dry = Number.POSITIVE_INFINITY;
   let unfilled = Number.POSITIVE_INFINITY;
+  /** The last warning, and the seconds since there was reason for it. */
+  let warning: State = 'slow';
+  let calm = Number.POSITIVE_INFINITY;
   /** Seconds until the flight goes on after a crash into the sea. */
   let sinking = 0;
   let internal: [number, number] = [0, 0];
@@ -90,11 +155,12 @@ async function start() {
       Math.max(Math.round(canvas.clientWidth * density), 2),
       Math.max(Math.round(canvas.clientHeight * density), 2),
     ];
-    const output = at(devicePixelRatio);
+    const { density } = quality;
+    const output = at(Math.min(density.screen, devicePixelRatio));
     camera.aspect = output[0] / output[1];
     const coarse = settings.detail === 'auto' && autoDetail.coarse;
-    const solid = at(coarse ? Math.min(COARSE_DENSITY, devicePixelRatio) : devicePixelRatio);
-    internal = at(Math.min(scale, devicePixelRatio));
+    const solid = at(Math.min(coarse ? density.coarse : density.solid, devicePixelRatio));
+    internal = at(Math.min(scale, density.scene, devicePixelRatio));
     // Even the same size would clear the image just drawn.
     if (canvas.width !== output[0] || canvas.height !== output[1]) {
       [canvas.width, canvas.height] = output;
@@ -103,14 +169,16 @@ async function start() {
   }
   resize();
   let resizing = 0;
-  new ResizeObserver(() => {
+  const watch = new ResizeObserver(() => {
     clearTimeout(resizing);
     resizing = window.setTimeout(() => {
       resize();
-      if (waiting) drawStill();
+      if (waiting) drawFineStill();
     }, 100);
-    // Fires as well when the window moves to a screen of another density.
-  }).observe(canvas, { box: 'device-pixel-content-box' });
+  });
+  // In device pixels, which Safari does not know, it notices a move to a screen of another density as well.
+  const inPixels = 'devicePixelContentBoxSize' in ResizeObserverEntry.prototype;
+  watch.observe(canvas, { box: inPixels ? 'device-pixel-content-box' : 'content-box' });
 
   ui.onChange = (changed) => {
     if (changed === 'detail') resize();
@@ -119,130 +187,87 @@ async function start() {
       const { hull } = airframe;
       craft = successor(craft, airframe, AIRFRAMES[settings.aircraft]);
       airframe = AIRFRAMES[settings.aircraft];
+      calm = Number.POSITIVE_INFINITY;
       if (hull) {
         // Spray follows from the hull that threw it up, so it cannot outlast that.
         forgetWater();
         leaveTrail(0);
+      }
+      if (sinking > 0) {
+        sinking = 0;
+        flyOn();
       }
       input.controls.throttle = craft.power;
       input.controls.afterburner = false;
     }
   };
 
-  function run(command: Command) {
+  input.onCommand = (command) => {
     switch (command) {
       case 'camera':
         camera.mode = camera.mode === 'chase' ? 'nose' : 'chase';
         ui.setInside(camera.mode === 'nose');
         renderer.cut();
         break;
-      case 'aircraft':
-        ui.choose(
-          'aircraft',
-          MODELS[(MODELS.indexOf(settings.aircraft) + 1) % MODELS.length] ?? 'propeller',
-        );
-        break;
-      case 'assist':
-        ui.choose('assist', settings.assist === 'on' ? 'off' : 'on');
-        break;
       case 'pause':
         paused = !paused;
         lostController = false;
         break;
-      case 'hide':
-        ui.toggleBare();
-        break;
-      case 'panel':
-        ui.togglePanel();
-        if (ui.panelOpen && input.source === 'gamepad') ui.focusFirstRow();
-        break;
-      case 'close':
-        ui.togglePanel(false);
+      case 'lost':
+        paused = lostController = true;
         break;
       case 'recentre':
         camera.resetZoom();
         input.recentre();
         break;
       default:
-        ui.choose('weather', command);
+        run?.(command);
     }
-  }
-  const stillness = matchMedia('(prefers-reduced-motion: reduce)');
-  const input = new Input(canvas);
-  input.controls.throttle = craft.power;
-  input.onCommand = run;
-  input.onZoom = (factor) => camera.zoomBy(factor);
-  input.onButton = (button) => ui.navigate(button);
-  input.onConnection = (state) => {
-    if (state === 'lost') paused = lostController = true;
-    if (state === 'unknown') ui.say('Controller not recognised. Keys still work.', 5000);
   };
+  const stillness = matchMedia('(prefers-reduced-motion: reduce)');
+  input.controls.throttle = craft.power;
+  input.onZoom = (factor) => camera.zoomBy(factor);
 
-  function status() {
-    if (paused) {
-      const resume = `Paused. ${input.source === 'gamepad' ? 'View' : 'P'} to resume.`;
-      return lostController ? `Controller lost. ${resume}` : resume;
-    }
-    if (craft.doors > 0 && craft.tank > 0) return `Dropping, ${tankLevel()} left`;
+  function state(): State | undefined {
+    if (paused) return lostController ? 'lost' : 'paused';
+    if (craft.doors > 0 && craft.tank > 0) return 'dropping';
     // Between two waves they do not fill.
-    if (unfilled < 2.5 && craft.tank < 1 && craft.doors === 0)
-      return `Filling the tanks, ${tankLevel()}`;
-    if (craft.recovering) return 'Too slow. Assist is recovering.';
-    return craft.stalled ? 'Stalling. Let go of the stick.' : '';
+    if (unfilled < 2.5 && craft.tank < 1 && craft.doors === 0) return 'filling';
+    return calm < WARNING ? warning : undefined;
   }
 
-  const tankLevel = () => `${Math.round(craft.tank * 10) * 10}%`;
-
-  /** What to tell once about an aircraft that lands on water, when it matters. */
+  /** Tells once about an aircraft that lands on water, when it matters. */
   const told = new Set<string>();
   function tell(before: { tank: number; doors: number }) {
     if (!airframe.hull) return;
-    const pad = input.source === 'gamepad';
-    const about = (topic: 'landing' | 'fast' | 'afloat' | 'full' | 'loaded' | 'ashore') =>
-      `${settings.aircraft} ${topic}`;
-    const once = (topic: Parameters<typeof about>[0], text: string) => {
+    const about = (topic: Topic) => `${settings.aircraft} ${topic}`;
+    const once = (topic: Topic) => {
       // Neither covers what is being said, such as the throttle, nor what is about to be.
-      if (input.power || ui.saying || told.has(about(topic))) return;
+      if (input.power || ui.saying || ui.bare || told.has(about(topic))) return;
       told.add(about(topic));
-      ui.say(text, 6000);
+      ui.hint(topic);
     };
     const knowsFull = told.has(about('full'));
-    const takeOff = pad
-      ? 'Hold RB and pull the stick to take off.'
-      : 'Hold Shift and S to take off.';
-    const down = pad ? 'Push the stick' : 'Hold W';
-    const drop = pad ? 'Keep the left stick pressed' : 'Hold G';
-    const slower = `Hold ${pad ? 'LB' : 'Space'} to`;
     if (craft.settled === 1) {
       told.add(about('landing'));
       const { ground } = renderer.probe;
-      if (ground > -0.5) once('ashore', `${slower} back off the beach.`);
-      else if (!airframe.tank) once('afloat', takeOff);
-      else if (craft.tank === 1) once('full', `Tanks full. ${takeOff}`);
-      else if (craft.tank === 0 && ground < -SHALLOW && instruments(craft).speed < SCOOPING.from) {
-        once('afloat', `Hold ${pad ? 'RB and push the stick' : 'Shift and W'} to fill the tanks.`);
-      }
+      const { speed } = instruments(craft);
+      if (ground > -0.5) {
+        if (speed < 1) once('ashore');
+      } else if (!airframe.tank) once('afloat');
+      else if (craft.tank === 1) once('full');
+      else if (craft.tank === 0 && ground < -SHALLOW && speed < SCOOPING.from) once('afloat');
     } else if (craft.settled === 0) {
-      if (craft.tank > 0.1 && craft.position[1] > 25) once('loaded', `${drop} to drop the water.`);
+      if (craft.tank > 0.1 && craft.position[1] > 25) once('loaded');
       const { pitch, throttle } = input.controls;
       if (throttle < 0.15 && craft.position[1] < 300) told.add(about('landing'));
-      const low = craft.position[1] < PRESSING.height;
       // While it skips from wave to wave, filling its tanks, it is fast on purpose.
-      if (low && pitch < 0 && throttle >= PRESSING.power && !status()) {
-        once('fast', `Too much power to land. ${slower} slow down.`);
-      }
-      if (flown > HINT_SECONDS && renderer.probe.ground < 0) {
-        // Without assist, nothing would end that dive.
-        const skim = settings.assist === 'on' ? `${down} down to` : 'Slow down and skim';
-        once(
-          'landing',
-          `${skim} the water ${airframe.tank ? 'until the tanks are full' : 'to land'}.`,
-        );
-      }
+      const pressing = pitch < 0 && craft.position[1] < PRESSING.height;
+      if (pressing && skims(airframe, craft, throttle) && dry > 2 && !state()) once('fast');
+      if (flown > HINT_SECONDS && renderer.probe.ground < 0 && pitch >= 0) once('landing');
     }
-    if (craft.doors > 0 && before.doors === 0 && craft.tank === 0) {
-      ui.say('The tanks are empty. Skim the water to fill them.', 4000);
-    } else if (craft.tank === 1 && before.tank < 1 && knowsFull) ui.say('Tanks full.');
+    if (craft.doors > 0 && before.doors === 0 && craft.tank === 0) ui.hint('empty');
+    else if (craft.tank === 1 && before.tank < 1 && knowsFull) ui.say('Tanks full.');
   }
 
   function scene(view: View): Scene {
@@ -263,7 +288,7 @@ async function start() {
             flicker: !stillness.matches,
           })
         : undefined;
-    ui.setOnPanel(!!cockpit && cockpit.display !== 'glass' && cockpit.viewForward[1] < 0.25);
+    ui.setOnPanel?.(!!cockpit && cockpit.display !== 'glass' && cockpit.viewForward[1] < 0.25);
     return {
       sun,
       moon: moonDirection(settings.hour),
@@ -275,7 +300,7 @@ async function start() {
       inside: camera.mode === 'nose',
       cockpit,
       velocity: craft.velocity,
-      agility: (0.8 * airframe.limits.pull - 1) * GRAVITY,
+      agility: Math.min(0.8 * airframe.limits.pull - 1, HARDEST) * GRAVITY,
       aircraft: {
         ...bodyAxes(craft.attitude),
         offset: [px - x, py - y, pz - z],
@@ -296,6 +321,7 @@ async function start() {
     camera.cut();
     renderer.cut();
     forgetWater();
+    calm = Number.POSITIVE_INFINITY;
     land = undefined;
   }
 
@@ -379,11 +405,19 @@ async function start() {
     tell(before);
     meetGround();
     dipped = Math.max(craft.immersion, dipped * Math.exp(-dt / SPRAY_FADE) - 1e-4);
-    dry = craft.immersion > 0 ? 0 : dry + dt;
+    dry = craft.settled === 1 ? 0 : dry + dt;
     unfilled = craft.flow > 0 ? 0 : unfilled + dt;
+    calm += dt;
+    if (craft.recovering || craft.stalled) {
+      warning = craft.recovering ? 'slow' : 'stalling';
+      calm = 0;
+    }
     leaveTrail(dt);
-    spin += dt * (25 + craft.power * 60);
+    spin += dt * (25 + effort(controls) * 60);
   }
+
+  /** Engine power to be seen and heard, which reversed propellers need as well. */
+  const effort = ({ brake }: Controls) => Math.max(craft.power, REVERSED * brake * craft.settled);
 
   function leaveTrail(dt: number) {
     renderer.trail.advance(
@@ -436,6 +470,21 @@ async function start() {
     };
   }
 
+  /** Sounds of the frame just drawn. */
+  function hear(view: View, dt: number, controls: Controls) {
+    for (const distance of renderer.phenomena.lightning.heard) sound.thunder(distance);
+    sound.voices(renderer.heard, view.right, dt);
+    sound.update(
+      {
+        model: settings.aircraft,
+        power: paused ? 0 : effort(controls),
+        afterburner: paused ? 0 : craft.afterburner,
+        speed: paused ? 0 : instruments(craft).speed,
+      },
+      ambience(renderer.conditionsAt(craft.position)),
+    );
+  }
+
   const draw = (view: View, dt: number, override: Partial<Scene> = {}) =>
     renderer.render(
       view,
@@ -445,6 +494,14 @@ async function start() {
     );
 
   const drawStill = () => draw(camera.update(craft, settings.aircraft, input.look, 0, 0), 0);
+  /** A single image is grainy, which shows when it stays for long. This many count alike in the average. */
+  const drawFineStill = async () => {
+    for (let i = 0; i < 28 && running && waiting; i++) {
+      drawStill();
+      // All at once, they would keep a slow GPU from drawing anything else for seconds.
+      await device.queue.onSubmittedWorkDone();
+    }
+  };
 
   const asked = performance.now();
   await renderer.ready;
@@ -453,111 +510,37 @@ async function start() {
   // process, which would freeze the page while pipelines compile.
   context.configure({ device, format, alphaMode: 'opaque' });
   waiting = true;
+  stage = 'drawing the first image';
   drawStill();
   canvas.classList.add('ready');
-  ui.describe(input.source, true);
+  ui.describe?.(input.source ?? 'keyboard', true);
   await new Promise(requestAnimationFrame);
-  // A single image is grainy, which shows when it stays for long. This many count alike in the average.
-  if (unseen) {
-    for (let i = 1; i < 28; i++) drawStill();
+  if (unseen || invite) {
+    await drawFineStill();
     canvas.classList.add('still');
   }
-  setTimeout(() => waiting && running && ui.status('Almost ready'), 700);
+  stage = 'compiling';
   let compiled = false;
   const complete = renderer
     .complete()
     .catch(console.error)
     .then(() => {
       compiled = true;
+      return loading.finish();
     });
   // Compiling holds up every frame, for seconds when the browser has never seen the shaders, so the world
   // stands still until that is over. The controls count from then on.
   await Promise.race([complete, new Promise((resolve) => setTimeout(resolve, PATIENCE))]);
   if (!running) return;
-  waiting = false;
-  ui.status('');
-  // Fades over from a picture that has long stood still, as it lacks what was compiled since.
-  const release = () => canvas.classList.remove('still');
-  if (unseen) await document.startViewTransition(release).ready.catch(() => {});
-  input.recentre();
-  let last = performance.now();
-  let frameMs = 16.7;
-  let flown = 0;
-  let view: View | undefined;
-  function tick(now: number) {
-    if (!running) return;
-    requestAnimationFrame(tick);
-    // Long gaps, such as a hidden tab, pause the world instead of jumping ahead.
-    const sinceLast = Math.max(now - last, 0) / 1000;
-    const elapsed = Math.min(sinceLast, 0.05);
-    frameMs += (sinceLast * 1000 - frameMs) * 0.05;
-    last = now;
-    const dt = paused ? 0 : elapsed;
-
-    const steering = input.update(elapsed, {
-      flying: !paused,
-      menu: ui.panelOpen,
-      hasAfterburner: airframe.afterburner > 0,
-    });
-    if (input.clock) ui.shiftHour(input.clock * elapsed * 2);
-    camera.zoomBy(Math.exp(input.zoom * elapsed));
-    const weather = renderer.conditionsAt(craft.position);
-    if (dt > 0) {
-      if (steering) {
-        // Clicks and letters count as permission to make sound. Controllers do not, and neither do
-        // arrows and Shift in Firefox.
-        if (flown === 0 && sound.enabled && !navigator.userActivation.hasBeenActive) {
-          ui.say('Click or press a letter key for sound.', 5000);
-        }
-        flown += dt;
-      }
-      advance(dt, input.controls);
-      if (input.power && !status()) sayPower();
-      if (settings.clock === 'running') {
-        settings.hour = (settings.hour + dt * CLOCK_PACE) % HOURS.max;
-      }
-    }
-    // A crash is watched from where the camera was.
-    if (sinking <= 0 || !view) {
-      view = camera.update(craft, settings.aircraft, input.look, renderer.probe.ground, elapsed);
-    }
-    draw(view, dt);
-    for (const distance of renderer.phenomena.lightning.heard) sound.thunder(distance);
-    sound.voices(renderer.heard, view.right, dt);
-    // Until then, compiling delays frames at any resolution.
-    if (compiled && settings.detail === 'auto') {
-      if (autoDetail.update(sinceLast, renderer.recorder.total(), devicePixelRatio)) resize();
-    }
-
-    const { speed, altitude } = instruments(craft);
-    sound.update(
-      {
-        model: settings.aircraft,
-        power: paused ? 0 : craft.power,
-        afterburner: paused ? 0 : craft.afterburner,
-        speed: paused ? 0 : speed,
-      },
-      ambience(weather),
-    );
-    ui.status(status());
-    ui.describe(input.source, flown < HINT_SECONDS);
-    ui.update(
-      { speed, altitude },
-      `${Math.round(1000 / frameMs)} fps, GPU ${renderer.recorder.total().toFixed(1)} ms, ${internal.join(' × ')}`,
-    );
-  }
-
-  function sayPower() {
-    const { throttle, afterburner, brake } = input.controls;
-    const twice = input.source === 'gamepad' ? 'RB twice' : 'Shift twice';
-    if (brake > 0.1) ui.say(dry < 2 ? 'Reverse' : 'Airbrake');
-    else if (afterburner) ui.say('Afterburner');
-    else if (throttle === 1 && airframe.afterburner)
-      ui.say(`Full power. ${twice} for afterburner.`);
-    else ui.say(`${Math.round(throttle * 100)}% power`);
-  }
-  requestAnimationFrame(tick);
-
+  /** Fades over from a picture that has long stood still, as it lacks what was compiled since. */
+  const reveal = async (change: () => void) => {
+    const release = () => {
+      canvas.classList.remove('still');
+      change();
+    };
+    if (unseen) await document.startViewTransition(release).ready.catch(() => {});
+    else release();
+  };
   if (import.meta.env.DEV) {
     const { exposeDevTools } = await import('./app/dev-tools.ts');
     exposeDevTools({
@@ -570,11 +553,15 @@ async function start() {
       appear,
       settings,
       resolution: () => internal,
-      fly(dt, controls) {
+      fly(dt, controls, film = (view) => view) {
         advance(dt, controls);
-        draw(camera.update(craft, settings.aircraft, input.look, renderer.probe.ground, dt), dt);
+        const { ground } = renderer.probe;
+        const view = film(camera.update(craft, settings.aircraft, input.look, ground, dt), craft);
+        draw(view, dt);
+        hear(view, dt, controls);
         return craft;
       },
+      sound,
       begin(changes) {
         airframe = AIRFRAMES[settings.aircraft];
         appear(craft.position, instruments(craft).heading);
@@ -584,13 +571,89 @@ async function start() {
       look: input.look,
     });
   }
+  if (invite) {
+    // Whoever does not wait for the rest of the shaders may begin without them.
+    void complete.then(() => {
+      if (running && waiting) void reveal(drawFineStill);
+    });
+    await invite();
+    canvas.classList.remove('still');
+    loading.leave();
+  } else {
+    await reveal(loading.leave);
+  }
+  if (!running) return;
+  waiting = false;
+  input.recentre();
+  let last = performance.now();
+  let frameMs = 16.7;
+  let view: View | undefined;
+  function tick(now: number) {
+    if (!running) return;
+    requestAnimationFrame(tick);
+    if (now - last < quality.pause) return;
+    // Long gaps, such as a hidden tab, pause the world instead of jumping ahead.
+    const sinceLast = Math.max(now - last, 0) / 1000;
+    const elapsed = Math.min(sinceLast, 0.05);
+    frameMs += (sinceLast * 1000 - frameMs) * 0.05;
+    last = now;
+    const dt = paused ? 0 : elapsed;
+
+    const steering = input.update(elapsed, {
+      flying: !paused,
+      menu: ui.panelOpen,
+      hasAfterburner: airframe.afterburner > 0,
+      loaded: craft.tank > 0,
+      craft,
+      airframe,
+    });
+    if (input.clock) ui.shiftHour?.(input.clock * elapsed * 2);
+    if (input.zoom) camera.zoomBy(Math.exp(input.zoom * elapsed));
+    if (dt > 0) {
+      if (steering) {
+        // Clicks and letters count as permission to make sound. Controllers do not, and neither do
+        // arrows and Shift in Firefox.
+        if (flown === 0 && sound.enabled && !navigator.userActivation.hasBeenActive) {
+          ui.hint('silent');
+        }
+        flown += dt;
+      }
+      advance(dt, input.controls);
+      if (input.power && !state()) ui.tellPower?.(input.controls, airframe, dry < 2);
+      if (settings.clock === 'running') {
+        settings.hour = (settings.hour + dt * CLOCK_PACE) % HOURS.max;
+      }
+    }
+    // A crash is watched from where the camera was.
+    if (sinking <= 0 || !view) {
+      view = camera.update(craft, settings.aircraft, input.look, renderer.probe.ground, elapsed);
+    }
+    draw(view, dt);
+    hear(view, dt, input.controls);
+    // Until then, compiling delays frames at any resolution.
+    if (compiled && settings.detail === 'auto') {
+      const highest = Math.min(quality.density.scene, devicePixelRatio);
+      if (autoDetail.update(sinceLast, renderer.recorder.total(), highest)) resize();
+    }
+
+    const { speed, altitude } = instruments(craft);
+    ui.status(state(), craft.tank);
+    ui.describe?.(input.source ?? 'keyboard', flown < HINT_SECONDS);
+    ui.update(
+      { speed, altitude },
+      `${Math.round(1000 / frameMs)} fps, GPU ${renderer.recorder.total().toFixed(1)} ms, ${internal.join(' × ')}`,
+      { craft, controls: input.controls },
+    );
+  }
+
+  stage = 'flying';
+  requestAnimationFrame(tick);
 }
 
-start().catch((error: Error) => {
-  console.error(error);
-  ui.fail(
-    error instanceof GpuUnavailable
-      ? 'Cloud Flight needs WebGPU.\nUpdate your browser, then reload.'
-      : 'Cloud Flight could not start.\nReload to try again.',
-  );
-});
+/** Runs the game in a page until that is closed. */
+export const launch = (page: Page) =>
+  start(page).catch((error: Error) => {
+    console.error(error);
+    if (error instanceof GpuUnavailable) page.ui.fail('Cloud Flight needs WebGPU.', page.advice);
+    else page.ui.fail('Cloud Flight could not start.');
+  });

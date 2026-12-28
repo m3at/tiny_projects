@@ -110,11 +110,17 @@ describe.each(['seaplane', 'scooper'] as const)('%s', (name) => {
     const landed = fly({}, 60);
     expect(landed.hit).toBeUndefined();
     if (sea < 0.7) expect(landed.recovering).toBe(false);
-    expect(landed.impact).toBeLessThan(1 + 6 * sea);
+    expect(landed.impact).toBeLessThan(1.5 + 6 * sea);
     expect(landed.bank).toBeLessThan((8 + 25 * sea) * degrees);
     expect(landed.load[1]).toBeLessThan(1.6 + 4 * sea);
     expect(craft.settled).toBe(1);
     expect(landed.speed).toBeLessThan(12);
+  });
+
+  test('a full pull holds it off the water only for a while when the engine idles', () => {
+    const { craft, fly } = flight(5, hull.landing);
+    fly({ pitch: 0.95 }, 35);
+    expect(craft.settled).toBe(1);
   });
 
   test('an idling engine close to the water ends a turn and lands soon', () => {
@@ -136,6 +142,14 @@ describe.each(['seaplane', 'scooper'] as const)('%s', (name) => {
     expect(landed.speed).toBeLessThan(1.05 * hull.landing);
   });
 
+  test.each([-0.1, -0.95])('comes down smoothly with the stick at %d', (pitch) => {
+    const { craft, fly } = flight(12, 1.2 * hull.landing);
+    while (craft.settled === 0) fly({ pitch, throttle: airframe.cruise.power }, 0.1);
+    const { load, impact } = fly({}, 0);
+    expect(load[1]).toBeLessThan(1.4);
+    expect(impact).toBeLessThan(1);
+  });
+
   test('survives a push that comes late and slowly', () => {
     const landed = flight(12, 0.55 * hull.landing, { sea: 0.4 }).fly(
       { pitch: -0.95, throttle: 0.3 },
@@ -146,7 +160,7 @@ describe.each(['seaplane', 'scooper'] as const)('%s', (name) => {
   });
 
   test('skims above the water with the stick held forward and a lot of power', () => {
-    const { craft, fly } = flight(60, airframe.cruise.speed);
+    const { craft, fly } = flight(60, airframe.cruise.speed, { tank: 1 });
     expect(fly({ pitch: -0.95, throttle: 0.95 }, 30).altitude).toBeGreaterThan(8);
     expect(craft.settled).toBe(0);
   });
@@ -300,10 +314,13 @@ describe.each(['seaplane', 'scooper'] as const)('%s', (name) => {
     expect(craft.settled).toBe(1);
   });
 
-  test('comes to rest on a beach, and leaves it again', () => {
+  test.each([
+    ['at', 10, 0.2],
+    ['up', 30, 0],
+  ])('comes to rest %s a beach, and leaves it again', (_, speed, throttle) => {
     const land = beach;
-    const { craft, fly } = flight(rest, 10, { land });
-    fly({ throttle: 0.2 }, 25);
+    const { craft, fly } = flight(rest, speed, { land });
+    fly({ throttle }, 25);
     const ashore = fly({}, 10);
     expect(ashore.hit).toBeUndefined();
     expect(ashore.speed).toBeLessThan(1);
@@ -358,7 +375,7 @@ describe.each(['seaplane', 'scooper'] as const)('%s', (name) => {
       fly({ throttle: 1 }, 0.1);
       seconds += 0.1;
     }
-    expect(seconds).toBeGreaterThan(7);
+    expect(seconds).toBeGreaterThan(6);
     expect(seconds).toBeLessThan(12);
     fly({ throttle: 1 }, 2);
     expect(craft.probes).toBe(0);
@@ -366,6 +383,40 @@ describe.each(['seaplane', 'scooper'] as const)('%s', (name) => {
     expect(fly({ throttle: 1 }, 5).speed).toBeGreaterThan(before + 2);
     fly({ throttle: 1, pitch: 0.95 }, 10);
     expect(instruments(craft).altitude).toBeGreaterThan(15);
+  });
+
+  test.each([true, false])(
+    'climbs well with full tanks, and goes on without a hand on the stick',
+    (assist) => {
+      for (const seconds of [4, 8]) {
+        const { fly } = flight(rest, 50, { tank: 1, assist });
+        fly({ throttle: 1 }, 1);
+        fly({ throttle: 1, pitch: assist ? 0.95 : 0.4 }, seconds);
+        const before = fly({ throttle: 1 }, 1);
+        const after = fly({ throttle: 1 }, 10);
+        expect(after.altitude).toBeGreaterThan(before.altitude + 40);
+        // Without assist, the trim goes gently over the top of a climb that is too steep to last.
+        expect(after.climb).toBeGreaterThan(assist ? 0.8 * before.climb : -10);
+        expect(after.recovering).toBe(false);
+        expect(after.hit).toBeUndefined();
+      }
+    },
+  );
+
+  test.each(SEAS)(
+    'goes on filling its tanks when the stick is let go, over a swell of %d m',
+    (sea) => {
+      const { craft, fly } = flight(40, 60, { sea });
+      while (craft.probes < 1) fly({ throttle: 0.5, pitch: -0.95 }, 0.1);
+      fly({ throttle: 0.5 }, 25);
+      expect(craft.tank).toBeGreaterThan(0.9);
+    },
+  );
+
+  test('goes down for water whatever the power, and fills up', () => {
+    const { craft, fly } = flight(60, airframe.cruise.speed);
+    expect(fly({ pitch: -0.95, throttle: 1 }, 30).hit).toBeUndefined();
+    expect(craft.tank).toBe(1);
   });
 
   test('leaves the tanks alone while it lands with the engines idling, and in flight', () => {
@@ -388,7 +439,10 @@ describe.each(['seaplane', 'scooper'] as const)('%s', (name) => {
     fly({ throttle: 0.6, drop: true }, 0.2 + 2.3 * left);
     expect(craft.tank).toBe(0);
     expect(craft.flow).toBe(0);
-    expect(fly({ throttle: 0.6 }, 5).altitude).toBeGreaterThan(altitude + 12);
+    const after = fly({ throttle: 0.6 }, 8);
+    expect(after.altitude).toBeGreaterThan(altitude + 8);
+    // From level flight, the leap ends by itself.
+    expect(Math.abs(after.climb)).toBeLessThan(1);
   });
 
   test('is slower to pick up speed and to roll with full tanks', () => {

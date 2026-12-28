@@ -12,8 +12,8 @@ export type Airframe = {
   surfaces: Surface[];
   /** Drag coefficient of the surfaces' skin. */
   dragSkin: number;
-  /** Areas that would have the same drag: of the body, of the airbrake, and near Mach 1. */
-  dragArea: { body: number; brake: number; wave: number };
+  /** Areas that would have the same drag: of the body, of idling engines, of the airbrake, and near Mach 1. */
+  dragArea: { body: number; idle: number; brake: number; wave: number };
   /** Thrust in newtons at sea level for engine power in [0, 1] and speed. */
   thrust: (power: number, speed: number) => number;
   /** How fast the engine follows the throttle, per second. */
@@ -187,7 +187,7 @@ const propeller: Airframe = {
     flank(12, -0.4),
   ],
   dragSkin: 0.007,
-  dragArea: { body: 0.12, brake: 1.1, wave: 0 },
+  dragArea: { body: 0.12, idle: 1, brake: 2, wave: 0 },
   thrust: propellerThrust(1_900_000, 21_000),
   spool: 2.5,
   thrustLine: 0,
@@ -196,7 +196,7 @@ const propeller: Airframe = {
   afterburner: 0,
   response: 1,
   flyByWire: false,
-  limits: { push: -6, pull: 14, alpha: 0.285, slip: 0.4, roll: 3.14 },
+  limits: { push: -8, pull: 14, alpha: 0.285, slip: 0.4, roll: 3.14 },
   cruise: { power: 0.5, speed: 155 },
   tank: 0,
 };
@@ -237,7 +237,7 @@ const jet: Airframe = {
     flank(28, -1),
   ],
   dragSkin: 0.006,
-  dragArea: { body: 0.3, brake: 1.9, wave: 0.95 },
+  dragArea: { body: 0.3, idle: 2.6, brake: 4.5, wave: 0.95 },
   thrust: (power) => 95_000 * power ** 1.5,
   afterburner: 285_000,
   spool: 2.5,
@@ -246,7 +246,7 @@ const jet: Airframe = {
   vectoring: 2.2,
   response: 1,
   flyByWire: true,
-  limits: { push: -6, pull: 21.5, alpha: 0.47, slip: 0.3, roll: 3.5 },
+  limits: { push: -18, pull: 27, alpha: 0.52, slip: 0.3, roll: 3.5 },
   cruise: { power: 0.55, speed: 280 },
   tank: 0,
 };
@@ -259,7 +259,7 @@ const seaplaneWing: Wing = {
   back: -0.05,
   taper: 0.7,
   sweep: 0,
-  dihedral: 0.03,
+  dihedral: 0.05,
   incidence: 0.02,
   washout: 0.02,
   stall: 0.55,
@@ -295,7 +295,7 @@ const seaplane: Airframe = {
     flank(6, -0.4),
   ],
   dragSkin: 0.007,
-  dragArea: { body: 0.2, brake: 0.9, wave: 0 },
+  dragArea: { body: 0.2, idle: 1.4, brake: 2, wave: 0 },
   thrust: propellerThrust(330_000, 5600),
   spool: 9,
   thrustLine: 0.4,
@@ -331,7 +331,7 @@ const scooperWing: Wing = {
   back: -0.24,
   taper: 0.9,
   sweep: 0,
-  dihedral: 0,
+  dihedral: 0.08,
   incidence: 0.03,
   washout: 0.02,
   stall: 0.46,
@@ -368,8 +368,8 @@ const scooper: Airframe = {
     flank(45, -0.8),
   ],
   dragSkin: 0.008,
-  dragArea: { body: 1.4, brake: 11, wave: 0 },
-  thrust: propellerThrust(3_800_000, 75_000),
+  dragArea: { body: 2.4, idle: 12, brake: 22, wave: 0 },
+  thrust: propellerThrust(4_800_000, 90_000),
   spool: 1.6,
   thrustLine: 1.5,
   disc: 24.6,
@@ -378,7 +378,7 @@ const scooper: Airframe = {
   response: 0.45,
   flyByWire: false,
   limits: { push: -1, pull: 3.4, alpha: 0.34, slip: 0.2, roll: 0.75 },
-  cruise: { power: 0.52, speed: 95 },
+  cruise: { power: 0.56, speed: 95 },
   tank: 6100,
   hull: boat({
     keel: -2.2,

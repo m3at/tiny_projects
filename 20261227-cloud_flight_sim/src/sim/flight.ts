@@ -4,7 +4,7 @@ import type { Vec3 } from '../linear/vec3.ts';
 import * as vec3 from '../linear/vec3.ts';
 import { clamp, lerp, ramp } from '../math.ts';
 import { airloads, type Deflections, liftSlope } from './aerodynamics.ts';
-import { helm, rideWater, ridingAngle, workTanks } from './afloat.ts';
+import { helm, rideWater, ridingAngle, settling, workTanks } from './afloat.ts';
 import { type Airframe, aspectRatio } from './airframe.ts';
 import { assist, rescuePower, type Surroundings } from './assist.ts';
 import { type Controls, GRAVITY, invert, type Sensors, stickDemand } from './control.ts';
@@ -29,7 +29,7 @@ export type Aircraft = {
   stalled: boolean;
   /** Assist is flying out of a near stall. */
   recovering: boolean;
-  /** Assist started the climb, to clear land, and ends it too. */
+  /** Assist started the climb, over land or rid of a load, and ends it too. */
   lifted: boolean;
   /** Seconds of flight, which drives the turbulence pattern. */
   time: number;
@@ -71,6 +71,9 @@ const MAX_STEP = 1 / 240;
 const SERVO = 40;
 /** Speed in m/s at sea level above which a pilot lacks the strength for full elevator. */
 const STRENGTH = 82;
+/** How fast the trim of a flying boat follows, per second, and the load factors in reach at which its nose sinks. */
+const TRIMMING = 2.5;
+const SINKING = [1, 2] as const;
 /** Share of the rudder's travel that the pedals of the trainer use. */
 const PEDALS = 0.45;
 /** Share of the rudder's travel that works against each rad/s of yaw. */
@@ -79,6 +82,8 @@ const YAW_DAMPER = 0.3;
 const POST_STALL = 1.2;
 /** Cruising speed in m/s from which on gusts have their full strength. */
 const FAST = 155;
+/** Power below which engines hold the aircraft back. */
+const IDLING = 0.4;
 /** Thrust of reversed propellers on the water as a share of the thrust ahead, and the speed in m/s backwards at which it ends. */
 const REVERSE = { thrust: 0.35, speed: 3 };
 /** Seconds in which the measured sea replaces the expected one: a fast hull cuts through what a slow one rides. */
@@ -198,20 +203,29 @@ function followSea(craft: Aircraft, measured: Plane, dt: number) {
 /** Metres that an aircraft without a hull starts above one that floats. */
 const LAUNCH = 12;
 
-/** Another aircraft in the place of `craft`: already at its own cruise, or resting where that one does. */
+/**
+ * Another aircraft in the place of `craft`: already at its own cruise along the same flight path, or resting
+ * where that one does.
+ */
 export function successor(craft: Aircraft, from: Airframe, to: Airframe): Aircraft {
-  const { attitude, settled } = craft;
+  const { attitude, velocity, settled } = craft;
   const [x, y, z] = craft.position;
   const [old, hull] = [from.hull, to.hull];
-  const floating = settled > 0 && old && hull;
-  const lift = floating ? old.waterline - hull.waterline : settled && LAUNCH;
-  const { forward } = bodyAxes(attitude);
-  return {
-    ...createAircraft([x, y + lift, z], 0, to.cruise),
-    attitude,
-    velocity: floating ? craft.velocity : vec3.scale(forward, to.cruise.speed),
-    ...(floating && { power: 0, settled }),
-  };
+  if (settled > 0 && old && hull) {
+    const lift = old.waterline - hull.waterline;
+    return {
+      ...createAircraft([x, y + lift, z], 0, to.cruise),
+      ...{ attitude, velocity, settled, power: 0 },
+    };
+  }
+  // What hardly moves goes where its nose points, and does not dive because it was sinking.
+  const [ahead, , back] = vec3.add(velocity, bodyAxes(attitude).forward);
+  const steepness = velocity[1] / Math.max(vec3.length(velocity), to.cruise.speed);
+  const { bank } = instruments(craft);
+  const next = createAircraft([x, y + (settled && LAUNCH), z], 0, to.cruise);
+  next.attitude = quat.fromAttitude(Math.atan2(ahead, -back), Math.asin(steepness), -bank);
+  next.velocity = vec3.scale(bodyAxes(next.attitude).forward, to.cruise.speed);
+  return next;
 }
 
 /** What the sea and a beach do to a hull, and what that leaves behind in the state of the aircraft. */
@@ -321,20 +335,25 @@ function integrate(
   // Compressed air piles up in front of anything near the speed of sound.
   const wave = clamp((speed / SOUND - 0.92) / 0.2, 0, 1);
   const brake = Math.max(controls.brake, craft.slowing);
-  const resistance = dragArea.body + dragArea.brake * brake + dragArea.wave * wave;
+  // Without power, the air has to turn the propellers.
+  const idling = ramp(IDLING, 0, craft.power) ** 2;
+  const resistance =
+    dragArea.body + dragArea.idle * idling + dragArea.brake * brake + dragArea.wave * wave;
   const drag = 0.5 * density * speed * resistance;
   force[0] -= drag * vx;
   force[1] -= drag * vy;
   force[2] -= drag * vz + thrust;
-  const wingLoad = force[1] / weight;
+  // Across the direction of flight, thrust counts as well, and drag does not.
+  const wingLoad = (vy * force[2] - vz * force[1]) / Math.max(Math.hypot(vy, vz), 0.1) / weight;
+  const excess = vec3.dot(force, through) / speed / weight;
   const elevatorLoad = loads.elevatorLift / weight;
   craft.elevatorLoad += (elevatorLoad - craft.elevatorLoad) * Math.min(dt * 2.5, 1);
 
   const turn = helm(airframe, controls, speed);
   const floating = conditions.sea && meetWater(craft, airframe, { mass, inertia }, conditions, dt);
-  // Water that is taken in has to be brought up to speed, and propellers on the water can push backwards.
+  // Water that is taken in has to be brought up to speed, and propellers can push backwards once the hull is down.
   const taken = workTanks(craft, airframe, controls, speed, dt);
-  const reverse = craft.immersion > 0 ? controls.brake * REVERSE.thrust : 0;
+  const reverse = craft.settled === 1 ? controls.brake * REVERSE.thrust : 0;
   force[2] += taken + reverse * airframe.thrust(1, 0) * clamp(1 - vz / REVERSE.speed);
   if (floating) {
     for (const axis of [0, 1, 2] as const) {
@@ -378,33 +397,42 @@ function integrate(
         liftSlope(aspectRatio(airframe.wing)) *
         (limits.alpha + flaps)) /
       weight,
+    excess,
     right: right[1],
     up: up[1],
+    rolling: Math.abs(rates[2]),
     climb,
     lift: lift[1],
     alphaPerG: weight / Math.max(loads.liftSlope, weight * 0.5),
   };
 
   // Cables: the faster the air, the less of their travel the pilot has the strength for.
-  const strength = Math.min((STRENGTH * pace) ** 2 / (speed * speed * air), 1);
+  const strength = airframe.response * Math.min((STRENGTH * pace) ** 2 / (speed * speed * air), 1);
   const pitch = Math.asin(clamp(forward[1], -1, 1));
   let throttle = controls.throttle;
   let wanted: Deflections;
   if (conditions.assist || airframe.flyByWire) {
     let demand = stickDemand(airframe, controls, sensors);
     if (conditions.assist) {
+      // Rid of its load, an aircraft leaps up, unless it is told not to.
+      demand.load += Math.max(-craft.flow, 0) * LEAP;
       const sea = hull && conditions.ground <= 0 ? craft.sea?.height : undefined;
       const surroundings = { ...conditions, sea, altitude: craft.position[1] };
       const helped = assist(airframe, demand, controls, sensors, surroundings, craft);
       demand = helped.demand;
-      // Rid of its load, an aircraft leaps up, unless it is told not to.
-      demand.load += Math.max(-craft.flow, 0) * LEAP;
       craft.recovering = helped.recovering && craft.settled === 0;
       craft.lifted = helped.lifted;
       craft.slowing = helped.slowing;
       throttle *= 1 - helped.slowing;
       if (craft.settled === 0) {
-        throttle = Math.max(throttle, rescuePower(airframe, sensors, surroundings));
+        throttle = Math.max(
+          throttle,
+          rescuePower(airframe, sensors, surroundings, craft.recovering),
+        );
+      }
+      // Climbing over land takes engine power as well, or the speed would not last to the top.
+      if (craft.lifted && conditions.rise > 0) {
+        throttle = Math.max(throttle, ramp(0, 0.15, sensors.climb));
       }
       if (craft.probes > 0.5) throttle = Math.max(throttle, ramp(44, 34, speed));
     } else {
@@ -439,21 +467,30 @@ function integrate(
   } else {
     craft.recovering = craft.lifted = false;
     craft.slowing = 0;
-    // The stick moves the elevator directly, and a slow trim wheel holds the flight path.
+    // The stick moves the elevator directly, and the trim holds the flight path.
     const { load } = stickDemand(airframe, { ...controls, pitch: 0 }, sensors);
-    if (controls.pitch === 0) {
-      // On the water it holds the nose up instead, or full power would push that under.
-      const missing =
-        craft.settled > 0
-          ? (ridingAngle(controls, sensors, pitch) - pitch) * 3
-          : (load - craft.load) * 0.25;
-      craft.trim += clamp(missing, -0.3, 0.3) * strength * dt;
+    const curve = ((load - sensors.lift) * GRAVITY) / speed;
+    if (hull && craft.settled === 0) {
+      // It knows where the elevator has to rest, and gives up a climb that would end in a stall.
+      const kept = lerp(1, ramp(...SINKING, sensors.reserve), ramp(0, 0.1, climb));
+      const steeper = (load * kept - sensors.load) * sensors.alphaPerG;
+      const missing = loads.stability * steeper - spin[0] * ix;
+      const rest = surfaces.pitch + missing / Math.max(authority.pitch, weight);
+      if (!craft.stalled) craft.trim = lerp(craft.trim, rest, Math.min(dt * TRIMMING, 1));
+    } else if (controls.pitch === 0 || (hull && controls.pitch > 0)) {
+      // On the water it holds the nose up instead, or full power would push that under. It leaves a
+      // pull alone until the hull is fast enough to fly.
+      const missing = hull
+        ? (ridingAngle(airframe, controls, sensors, pitch) - pitch) * 3
+        : (load - sensors.load) * 0.25;
+      const share = controls.pitch === 0 ? 1 : 1 - settling(airframe, speed);
+      craft.trim += clamp(missing, -0.3, 0.3) * share * strength * dt;
     }
     craft.trim = clamp(craft.trim, -0.6, 0.6);
     wanted = {
-      // A hull that skips would throw the nose up and down.
-      pitch: clamp(craft.trim + (controls.pitch - (hull ? rates[0] : 0)) * strength, -1, 1),
-      roll: controls.roll,
+      // A hull that skips would throw the nose up and down. Turning needs some of that, though.
+      pitch: clamp(craft.trim + (controls.pitch - (hull ? rates[0] - curve : 0)) * strength, -1, 1),
+      roll: controls.roll * airframe.response,
       // Damped, or the tail would swing from side to side after every touch of the rudder.
       yaw: clamp(controls.yaw * PEDALS + (craft.stalled ? 0 : rates[1] * YAW_DAMPER), -1, 1),
     };

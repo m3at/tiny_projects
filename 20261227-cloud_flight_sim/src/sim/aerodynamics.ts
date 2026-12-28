@@ -48,6 +48,8 @@ export type Airloads = {
   /** Newtons of lift per radian of angle of attack, and the part of the lift that the elevator makes. */
   liftSlope: number;
   elevatorLift: number;
+  /** Moment per radian that turns the nose back into the wind. */
+  stability: number;
   /** How much of the wing is stalled, from 0 to 1. */
   separation: number;
 };
@@ -77,9 +79,14 @@ export function airloads(airframe: Airframe, flow: Airflow, controls: Deflection
   const moment: Vec3 = [0, 0, 0];
   const authority = { pitch: 0, roll: 0, yaw: 0 };
   let slope = 0;
+  let stability = 0;
   let elevatorLift = 0;
   let separation = 0;
   let wingLift = 0;
+
+  const wingAspect = aspectRatio(airframe.wing);
+  /** By how much the air behind the wing turns with it. */
+  const downwash = (2 * liftSlope(wingAspect)) / (Math.PI * wingAspect);
 
   // Surfaces of the wing come first, since the tail flies in the air that they push down.
   for (const surface of airframe.surfaces) {
@@ -98,7 +105,7 @@ export function airloads(airframe: Airframe, flow: Airflow, controls: Deflection
     const steepness = liftSlope(aspect);
     const flaps = !surface.behindWing && ny > 0.5 ? flow.flaps : 0;
     let alpha = Math.atan2(-rising, ahead) + surface.incidence + flaps;
-    if (surface.behindWing) alpha -= (2 * wingLift) / (Math.PI * aspectRatio(airframe.wing));
+    if (surface.behindWing) alpha -= (2 * wingLift) / (Math.PI * wingAspect);
     if (control) alpha += controls[control.axis] * control.effect;
 
     const stalled = separated(alpha - flaps, stall);
@@ -138,11 +145,12 @@ export function airloads(airframe: Airframe, flow: Airflow, controls: Deflection
       if (control.axis === 'roll') authority.roll -= (x * ny - y * nx) * push;
     }
     slope += stiffness * ny;
+    stability += arm * stiffness * ny * (surface.behindWing ? 1 - downwash : 1);
     if (!surface.behindWing && ny > 0.5) {
       const share = area / airframe.wing.area;
       wingLift += attached * share;
       separation += stalled * share;
     }
   }
-  return { force, moment, authority, liftSlope: slope, elevatorLift, separation };
+  return { force, moment, authority, liftSlope: slope, elevatorLift, stability, separation };
 }

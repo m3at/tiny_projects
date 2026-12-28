@@ -18,6 +18,8 @@ const FRAMING: Record<AircraftModel, { distance: number; height: number; eye: Ve
 
 /** How much of a bank the chase camera takes back, in radians. */
 const UPRIGHT = 0.6;
+/** Length of a tail as a share of the chase distance. */
+const TAIL = 0.45;
 const ZOOM = { min: 0.55, max: 4 };
 /** Least height above the waves, and above land, in metres. */
 const CLEARANCE = { chase: 1.3, nose: 0.5, land: 1.5 };
@@ -45,6 +47,8 @@ export class CameraRig {
   #calm = 0;
   /** How much there is to see of water behind the aircraft, from 0 to 1. */
   #show = 0;
+  /** Sine of the angle at which the nose points up in the view. */
+  #raised = 0;
   /** Smoothed height of the aircraft, which counts while it floats. */
   #height = 0;
 
@@ -94,7 +98,7 @@ export class CameraRig {
       this.#speed = speed;
       this.#calm = craft.settled;
       this.#height = craft.position[1];
-      this.#show = 0;
+      this.#show = this.#raised = 0;
     }
     const follow = chase ? 1 - Math.exp(-dt * 3.6) : 1;
     this.#forward = vec3.normalize(vec3.lerp(this.#forward, ahead, follow));
@@ -112,6 +116,8 @@ export class CameraRig {
     let forward = this.#forward;
     let right = vec3.normalize(vec3.cross(forward, this.#up));
     let up = vec3.cross(right, forward);
+    const raised = Math.max(vec3.dot(axes.forward, up), 0);
+    this.#raised += (raised - this.#raised) * (1 - Math.exp(-dt * 6));
     const turn = quat.multiply(
       quat.fromAxisAngle(up, look.yaw),
       quat.fromAxisAngle(right, look.pitch - SHOW.swing * show),
@@ -131,11 +137,13 @@ export class CameraRig {
       (distance + speed * 0.01 + surge) *
       (1 - AFLOAT.closer * slow + SHOW.farther * show) *
       clamp(1.1 / this.aspect, 1, 1.8);
+    // When braking brings the aircraft closer, or its nose comes up, the tail would sink out of the view.
+    const above = height * (1 + Math.min(surge / distance, 0)) - TAIL * distance * this.#raised;
     const offset = chase
       ? vec3.addScaled(
           vec3.scale(forward, -back * this.#zoom),
           up,
-          height * (1 - AFLOAT.lower * slow - SHOW.lower * show) * (1 - 0.7 * aside) * this.#zoom,
+          above * (1 - AFLOAT.lower * slow - SHOW.lower * show) * (1 - 0.7 * aside) * this.#zoom,
         )
       : vec3.transformQuat(eye, craft.attitude);
     const [x, y, z] = craft.position;

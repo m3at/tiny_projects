@@ -1,4 +1,4 @@
-import { clamp } from '../math.ts';
+import { clamp, ramp } from '../math.ts';
 import { AIRFRAMES } from '../sim/airframe.ts';
 import {
   beside,
@@ -64,8 +64,8 @@ export function drawSeaplane(pen: Pen, readings: Readings) {
   drawWing(pen, DIALS.alpha, alpha);
   drawHand(pen, DIALS.speed, limit(share(speed / 400)));
   drawHand(pen, DIALS.altitude, (altitude / 1000) * TURN);
-  // Gliding with the lever closed, the propeller turns the motor and charges the battery.
-  const charge = throttle < 0.02 ? clamp((speed - 60) / 250, 0, 1) * 0.2 : 0;
+  // Without power, the air turns the propeller, and the motor charges the battery.
+  const charge = 0.2 * ramp(0.2, 0, power) * ramp(60, 310, speed);
   const onPower = (value: number) => share((value + 0.2) / 1.2);
   drawLever(pen, DIALS.power, onPower(throttle));
   drawHand(pen, DIALS.power, limit(onPower(power - charge)));

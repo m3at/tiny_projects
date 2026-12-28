@@ -65,10 +65,12 @@ fn abeam(p: vec3f, in: SurfaceVarying) -> Abeam {
   var found = Abeam(TRAIL_POINTS, 0.0, 0.0, 0.0, vec2f(0.0));
   let aside = normalize(trail[0].right.xz);
   let heading = vec2f(aside.y, -aside.x);
-  // At rest there is no path to speak of.
+  // At rest there is no path to speak of, only the hull, around which lies what it has left before.
   let here = p.xz - trail[0].position.xz;
-  if (in.wake.x == 0u && trail[0].speed < 0.7 && dot(here, here) < 400.0) {
-    return Abeam(0u, 0.0, dot(here, aside), -dot(here, heading), heading);
+  let astern = -dot(here, heading);
+  if (in.wake.x == 0u && trail[0].speed < 0.7 && abs(dot(here, aside)) < aircraft.hull.z + 1.0 &&
+    astern > aircraft.hullEnds.x - 1.0 && astern < aircraft.hullEnds.y + 1.0) {
+    return Abeam(0u, 0.0, dot(here, aside), astern, heading);
   }
   for (var i = in.wake.x; i < in.wake.y;) {
     let start = trail[i].position.xz;
@@ -87,12 +89,19 @@ fn abeam(p: vec3f, in: SurfaceVarying) -> Abeam {
       i++;
       continue;
     }
-    // Nor does one that has only begun have anything behind it.
-    if (i + 1u == in.wake.y && dot(toPoint, along) > long * (long + 12.0)) { break; }
+    // Nothing lies far beyond its ends, nor beyond where a hull turned back, apart from the outside of a bend.
+    let passed = dot(toPoint, along) / long;
+    let past = vec2f(-passed, passed - long) - vec2f(select(1.0, 12.0, i == 0u), select(1.0, 12.0, i + 1u == in.wake.y));
+    if (max(past.x, past.y) > 0.3 * abs(dot(toPoint, turned(along / long)))) {
+      i++;
+      continue;
+    }
     // The path goes on straight ahead of the aircraft, where its bow is.
-    let h = clamp(dot(toPoint, along) / (long * long), select(0.0, -12.0 / long, i == 0u), 1.0);
+    let h = clamp(passed / long, select(0.0, -12.0 / long, i == 0u), 1.0);
     let off = distance(toPoint, along * h);
-    if (off < nearest) {
+    // A slow hull stirs little of what it has left before.
+    let reach = select(75.0, aircraft.hull.z + 1.5 + 1.5 * trail[i].speed, trail[i].immersion > 0.0);
+    if (off < min(nearest, reach)) {
       nearest = off;
       let ahead = select(-along / long, heading, i == 0u && long < 3.0);
       found = Abeam(i, max(h, 0.0), dot(toPoint, turned(ahead)), trail[0].travelled - trail[i].travelled + h * long, ahead);

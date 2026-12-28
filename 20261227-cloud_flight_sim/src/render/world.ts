@@ -29,8 +29,6 @@ import { MODELS, type Model, WORLD_VERTEX, type WorldMesh } from './world-mesh.t
 
 /** Bytes per instance; see instance.wgsl. */
 const INSTANCE = 48;
-/** Bytes per indirect draw. */
-const DRAW = 20;
 /** Most things that the CPU can place in one frame. */
 const PROPS = 6000;
 /** Most lights in one frame, and floats for each. */
@@ -116,11 +114,18 @@ export class World {
   readonly #indices: GPUBuffer;
   readonly #meshes = new Map<Model, Mesh[]>();
   readonly #trees: GPUBuffer;
-  readonly #draws: GPUBuffer;
+  /** How many trees of each kind the GPU has planted, and that on its way to the CPU. */
+  readonly #planted: GPUBuffer;
+  readonly #counts: GPUBuffer;
+  /**
+   * Trees to draw of each kind: as many as a few images ago, and some more. Draws whose size the GPU itself has
+   * written make some Adreno GPUs hang: https://github.com/bevyengine/bevy/issues/26691
+   */
+  readonly #drawn = PLANTED.map(() => 0);
+  #counting = false;
   readonly #props: GPUBuffer;
   readonly #clearings: GPUBuffer;
   readonly #tiles: GPUBuffer;
-  readonly #emptyDraws: Uint32Array<ArrayBuffer>;
   readonly #population = new Population();
   readonly #staging = new DataView(new ArrayBuffer(PROPS * INSTANCE));
   readonly #glows: GPUBuffer;
@@ -167,25 +172,24 @@ export class World {
 
     this.#trees = buffer(TREES * INSTANCE, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX);
     this.#props = buffer(PROPS * INSTANCE, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX);
-    this.#draws = buffer(PLANTED.length * DRAW, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT);
+    const size = PLANTED.length * 4;
+    this.#planted = buffer(size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    this.#counts = device.createBuffer({
+      size,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
     this.#glows = buffer(GLOWS * GLOW * 4, GPUBufferUsage.STORAGE);
     const groups = GRID.rings * (GRID.size / GRID.tile) ** 2 + Math.ceil(PROPS / 64);
     this.#tiles = buffer(groups * 16, GPUBufferUsage.STORAGE);
     this.#clearings = buffer(CLEARINGS * 16, GPUBufferUsage.UNIFORM);
     this.#planting = {
       instances: { buffer: this.#trees },
-      draws: { buffer: this.#draws },
+      planted: { buffer: this.#planted },
       clearings: { buffer: this.#clearings },
       tiles: { buffer: this.#tiles },
       props: { buffer: this.#props },
     };
     this.#shining = { glows: { buffer: this.#glows } };
-    this.#emptyDraws = new Uint32Array(
-      PLANTED.flatMap(([model, detail]) => {
-        const mesh = this.#meshes.get(model)?.[detail] as Mesh;
-        return [mesh.count, 0, mesh.first, mesh.base, 0];
-      }),
-    );
   }
 
   /** Where the nearest gulls and the nearest large ship are, relative to the camera in metres. */
@@ -230,7 +234,7 @@ export class World {
     this.#pipelines = await compiled(device, { populate, crowns, solid, shadow, decal, glow });
   }
 
-  /** Decides what there is to draw. Comes before `draw`, outside of any pass. */
+  /** Decides what there is to draw. Comes before `draw`, outside of any pass. Call what it returns after submitting. */
   update(
     recorder: Recorder,
     resources: Resources,
@@ -240,8 +244,8 @@ export class World {
     gloom: (x: number, z: number) => number,
     wind: [number, number],
     time: number,
-  ) {
-    if (!this.#pipelines) return;
+  ): () => void {
+    if (!this.#pipelines) return () => {};
     const population = this.#population;
     population.update(view, aircraft, sun, gloom, Math.atan2(wind[0], -wind[1]), time);
     const count = this.#stage();
@@ -256,15 +260,38 @@ export class World {
     const clearings = new Float32Array(CLEARINGS * 4);
     clearings.set(population.clearings.slice(0, CLEARINGS).flat());
     queue.writeBuffer(this.#clearings, 0, clearings);
-    queue.writeBuffer(this.#draws, 0, this.#emptyDraws);
 
     const tiles = plantedTiles(view);
     for (let group = 0; group * 64 < count; group++) tiles.push(group, 0, SETTLE, 0);
     queue.writeBuffer(this.#tiles, 0, new Int32Array(tiles));
-    if (tiles.length === 0) return;
-    const pass = recorder.compute('populate');
+    const drawn = this.#drawn;
+    if (tiles.length === 0) {
+      drawn.fill(0);
+      return () => {};
+    }
+    const { encoder } = recorder;
+    encoder.clearBuffer(this.#planted);
+    // Whatever is left of the last image's trees must not be seen among those of this one.
+    drawn.forEach((count, i) => {
+      const first = (firstInstance[i] ?? 0) * INSTANCE;
+      if (count > 0) encoder.clearBuffer(this.#trees, first, count * INSTANCE);
+    });
+    const pass = recorder.compute('trees planted');
     this.#pipelines.populate.dispatch(pass, { ...resources, ...this.#planting }, tiles.length / 4);
     pass.end();
+    if (this.#counting) return () => {};
+    this.#counting = true;
+    const counts = this.#counts;
+    encoder.copyBufferToBuffer(this.#planted, 0, counts, 0, counts.size);
+    return () => {
+      void counts.mapAsync(GPUMapMode.READ).then(() => {
+        new Uint32Array(counts.getMappedRange()).forEach((count, i) => {
+          drawn[i] = count && Math.min(Math.ceil(count * 1.25) + 8, PLANTED[i]?.[2] ?? 0);
+        });
+        counts.unmap();
+        this.#counting = false;
+      });
+    };
   }
 
   /** Writes the instances of the CPU into memory, one batch per mesh, and returns how many. */
@@ -321,7 +348,10 @@ export class World {
     const drawTrees = (from: number, to: number) => {
       for (let i = from; i < to; i++) {
         pass.setVertexBuffer(1, this.#trees, (firstInstance[i] ?? 0) * INSTANCE);
-        pass.drawIndexedIndirect(this.#draws, i * DRAW);
+        const [model, detail] = PLANTED[i] as (typeof PLANTED)[number];
+        const mesh = this.#meshes.get(model)?.[detail] as Mesh;
+        const count = this.#drawn[i] ?? 0;
+        if (count > 0) pass.drawIndexed(mesh.count, count, mesh.first, mesh.base);
       }
     };
     decal.bind(pass, resources);

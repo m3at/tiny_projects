@@ -46,7 +46,7 @@ export class Glare {
       bloomSource: GPUTextureView,
       loadOp: GPULoadOp,
     ) => {
-      const pass = recorder.render('bloomUp', {
+      const pass = recorder.render('bloom levels', {
         colorAttachments: [{ view, loadOp, storeOp: 'store' }],
       });
       pipeline.blit(pass, { ...globals, bloomSource });
@@ -56,7 +56,7 @@ export class Glare {
       const source = levels[i - 1];
       draw(source ? down : seed, level, source ?? image, 'clear');
     });
-    const pass = recorder.compute('adapt');
+    const pass = recorder.compute('eye adaptation');
     const bloomSource = levels.at(-1) as GPUTextureView;
     adapt.dispatch(pass, { ...globals, bloomSource, adaptation: this.exposureScale }, 1);
     pass.end();

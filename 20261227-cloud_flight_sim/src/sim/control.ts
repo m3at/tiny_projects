@@ -28,16 +28,20 @@ export type Sensors = {
   /** Angle of attack, and sideslip, positive while moving to the right of the nose. */
   alpha: number;
   beta: number;
-  /** Acceleration up and to the right, in g. */
+  /** Acceleration across the direction of flight, up and to the right, in g. */
   load: number;
   side: number;
   /** The load without what the elevator has added just now, which pushes the other way at first. */
   steady: number;
   /** Load factor that the airspeed alone allows. */
   reserve: number;
+  /** Slope of the climb that the engine can keep up at this speed. */
+  excess: number;
   /** Height of the right wing and the canopy: the vertical parts of those axes. */
   right: number;
   up: number;
+  /** Rate of roll either way, in rad/s. */
+  rolling: number;
   /** Steepness of the flight path, and the vertical part of the lift. */
   climb: number;
   lift: number;
@@ -48,20 +52,29 @@ export type Sensors = {
 /** Load factor in g, roll rate in rad/s and sideslip in radians: positive right, as the rudder. */
 export type Demand = { load: number; roll: number; slip: number };
 
+/** How far the nose may go below the direction of flight, as a share of how far above. */
+const PUSHOVER = 0.85;
 /** Sharpness of the response, per second. */
 const FOLLOW = { alpha: 8, slip: 5, rates: [15, 11, 20] as Vec3 };
 
 /** The load factors that the wing and the airframe's limits allow at present. */
 export function envelope({ limits }: Airframe, { steady, alpha, alphaPerG }: Sensors) {
   return {
-    push: Math.min(Math.max(limits.push, steady + (-0.6 * limits.alpha - alpha) / alphaPerG), 0),
+    push: Math.min(
+      Math.max(limits.push, steady + (-PUSHOVER * limits.alpha - alpha) / alphaPerG),
+      0,
+    ),
     pull: Math.max(Math.min(limits.pull, steady + (limits.alpha - alpha) / alphaPerG), 0),
   };
 }
 
+/** 1 in a steady bank, also when assist holds the wings there against the stick, and 0 in a fast roll. */
+const steadiness = ({ limits }: Airframe, { roll }: Controls, { rolling }: Sensors) =>
+  clamp(1 - 2 * Math.min(Math.abs(roll), rolling / limits.roll));
+
 /**
  * The stick asks for load factor and roll rate, the rudder for sideslip. Centred, the
- * stick keeps the steepness of the flight path, with the extra lift that a turn needs, up to 3 g;
+ * stick keeps the bank and the steepness of the flight path, with the extra lift that a turn needs, up to 3 g;
  * banked beyond that, the nose sinks.
  */
 export function stickDemand(airframe: Airframe, controls: Controls, sensors: Sensors): Demand {
@@ -70,15 +83,19 @@ export function stickDemand(airframe: Airframe, controls: Controls, sensors: Sen
   const bank = slope > 1e-3 ? clamp(sensors.lift / slope, -1, 1) : 0;
   const { pitch, roll } = controls;
   // While rolling, there is no turn to hold up yet, and pulling would make the nose wander.
-  const turning = bank > 0 ? 1 - Math.min(Math.abs(roll) * 2, 1) : 0;
+  const turning = bank > 0 ? steadiness(airframe, controls, sensors) : 0;
   const extra = (1 / Math.max(bank * bank, 0.11) - 1) * turning;
   const hold = clamp(slope * bank * (1 + extra), push, pull * 0.75);
-  // The wing that a roll pushes down meets the air at a steeper angle, and would stall first.
+  // Without rolling against it, the bank would grow in a climbing turn, and shrink in a descending one.
+  const winding =
+    (hold * GRAVITY * sensors.right * Math.sin(sensors.climb)) / Math.max(slope ** 2, 0.1);
+  const against = (winding / Math.max(sensors.speed, 25)) * turning * (1 - Math.abs(pitch));
+  // The wing that a roll pushes down, or a slip holds back, would stall first.
   const strained = clamp(sensors.alpha / airframe.limits.alpha, 0, 1);
   return {
     load: hold + (pitch > 0 ? pitch * (pull - hold) : pitch * (hold - push)),
-    roll: roll * airframe.limits.roll * (1 - 0.5 * strained * strained),
-    slip: controls.yaw * airframe.limits.slip,
+    roll: roll * airframe.limits.roll * (1 - 0.5 * strained * strained) + against,
+    slip: controls.yaw * airframe.limits.slip * (1 - 0.8 * strained * strained),
   };
 }
 
@@ -109,24 +126,22 @@ export function invert(
   const { flow, rates, spin, authority, alphaLimit, inertia } = state;
   const { response } = airframe;
   const speed = Math.max(sensors.speed, 25);
-  const target = clamp(alpha + (demand.load - steady) * alphaPerG, -0.6 * alphaLimit, alphaLimit);
+  const target = clamp(
+    alpha + (demand.load - steady) * alphaPerG,
+    -PUSHOVER * alphaLimit,
+    alphaLimit,
+  );
   // Following the curve of the flight path keeps the angles to the air as they are.
   const pitching =
-    ((load - sensors.up) * GRAVITY) / speed +
+    ((load - sensors.lift) * GRAVITY) / speed +
     clamp((target - alpha) * FOLLOW.alpha * response, -3, 3);
   const yawing =
     ((side - sensors.right) * GRAVITY) / speed +
     clamp((beta + demand.slip) * FOLLOW.slip * response, -2, 2);
+  const turn: Vec3 = [clamp(pitching, -3, 3), -clamp(yawing, -2, 2), 0];
   // Rolling about the direction of flight, not the nose, does not turn one angle into the other.
-  const wanted = vec3.lerp(
-    [
-      demand.roll * flow[0] + clamp(pitching, -3, 3),
-      demand.roll * flow[1] - clamp(yawing, -2, 2),
-      demand.roll * flow[2],
-    ],
-    afloat.rates,
-    afloat.grip,
-  );
+  const roll = demand.roll - vec3.dot(turn, flow);
+  const wanted = vec3.lerp(vec3.addScaled(turn, flow, roll), afloat.rates, afloat.grip);
   const move = (axis: 0 | 1 | 2, sign: number, present: number, moment: number) => {
     const missing = (wanted[axis] - rates[axis]) * FOLLOW.rates[axis] * response - spin[axis];
     const grip = Math.max(moment / inertia[axis], 0.5);

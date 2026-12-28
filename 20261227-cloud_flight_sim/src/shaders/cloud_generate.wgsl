@@ -50,6 +50,11 @@ struct Cumulus {
 }
 
 const MAX_CUMULUS = 27;
+/// Some compilers for Adreno GPUs crash on large local arrays outside of a struct (https://crbug.com/595619212).
+struct Found {
+  count: i32,
+  clouds: array<Cumulus, MAX_CUMULUS>,
+}
 // Nothing beyond the 3x3 neighbourhood of cells is considered, which bounds the reported gap.
 const MAX_GAP = 800.0;
 // How far clouds lean over per metre of height, as the wind grows with it.
@@ -61,10 +66,7 @@ const SMALL = 1;
 const SCRAPS = 2;
 const SPACING = array(6400.0, 2100.0, 1050.0);
 
-fn findCumulus(
-  found: ptr<function, array<Cumulus, MAX_CUMULUS>>, count: ptr<function, i32>,
-  xz: vec2f, base: f32, population: i32,
-) {
+fn findCumulus(found: ptr<function, Found>, xz: vec2f, base: f32, population: i32) {
   let spacing = SPACING[population];
   let seed = 11 + 12 * population;
   let home = vec2i(floor(xz / spacing));
@@ -98,8 +100,8 @@ fn findCumulus(
     let reach = 2.9 * radius + LEAN * (tower + lift);
     if (length(q) - reach > MAX_GAP) { continue; }
     let offset = vec2f(dot(q, WIND), dot(q, turned(WIND)));
-    (*found)[*count] = Cumulus(cell, offset, radius, tower, reach, vigour, lift, seed, turrets);
-    *count += 1;
+    (*found).clouds[(*found).count] = Cumulus(cell, offset, radius, tower, reach, vigour, lift, seed, turrets);
+    (*found).count += 1;
   }
 }
 
@@ -136,6 +138,8 @@ fn addCumulus(e: ptr<function, Envelope>, cloud: Cumulus, height: f32) {
 @compute @workgroup_size(8, 8)
 fn generate(@builtin(global_invocation_id) id: vec3u) {
   let brick = bricks[id.x / BRICK];
+  // Never so, but without a branch before it, a large array crashes them as well (https://crbug.com/593271721).
+  if (brick.level > 31u) { return; }
   let voxel = VOXEL * f32(1u << brick.level);
   let column = brick.coord * i32(BRICK) + vec2i(vec2u(id.x % BRICK, id.y));
   let texel = vec2u(column & vec2i(255));
@@ -143,18 +147,17 @@ fn generate(@builtin(global_invocation_id) id: vec3u) {
 
   // The condensation level, where all bases lie.
   let base = 260.0 + 240.0 * valueNoise(xz / 17000.0, 103);
-  var clouds: array<Cumulus, MAX_CUMULUS>;
-  var count = 0;
-  findCumulus(&clouds, &count, xz, base, LARGE);
-  findCumulus(&clouds, &count, xz, base, SMALL);
-  findCumulus(&clouds, &count, xz, base, SCRAPS);
+  var found: Found;
+  findCumulus(&found, xz, base, LARGE);
+  findCumulus(&found, xz, base, SMALL);
+  findCumulus(&found, xz, base, SCRAPS);
 
   let slices = u32(CLIP_SIZE * 0.5) >> brick.level;
   let first = u32(CLIP_SIZE) - 2u * slices;
   for (var i = 0u; i < slices; i++) {
     let p = vec3f(xz.x, (f32(i) + 0.5) * voxel, xz.y);
     var e = Envelope(MAX_GAP, 60.0);
-    for (var j = 0; j < count; j++) { addCumulus(&e, clouds[j], p.y - base); }
+    for (var j = 0; j < found.count; j++) { addCumulus(&e, found.clouds[j], p.y - base); }
 
     // Mean density: how much of the voxel lies under the displaced surface.
     let relief = cumulusRelief(shapeAt(p / SHAPE_PERIOD, 0.0), e.amplitude);

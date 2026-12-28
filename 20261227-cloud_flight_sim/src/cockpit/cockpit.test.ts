@@ -144,6 +144,14 @@ test('the wing on the gauge of the seaplane tilts up with the angle of attack', 
   expect(nose(0.1)).toBeGreaterThan(nose(-0.05));
 });
 
+test('a hull that rocks on the waves does not swing the angle of attack and the ball around', () => {
+  const { craft, view } = fly(0, 0);
+  const { right, up } = bodyAxes(craft.attitude);
+  craft.velocity = vec3.addScaled(vec3.scale(up, -1.5), right, 1);
+  const { alpha, slip } = read(craft, view, situation, 1);
+  expect([Math.abs(alpha), Math.abs(slip)]).toEqual([0, 0]);
+});
+
 test('the plates of the water bomber light up while it scoops, drops, or is full', () => {
   const { craft, view } = fly(0, 0);
   /** From left to right: whether water comes in, goes out, and whether no more fits. */

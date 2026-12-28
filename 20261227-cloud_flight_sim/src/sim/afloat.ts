@@ -9,8 +9,13 @@ import type { Aircraft } from './flight.ts';
  * push asks for.
  */
 const TRIM = { best: 0.085, least: 0.015, pressed: 0.03 };
-/** Share of the weight that the wings take while planing: less with the engine idling, to slow down. */
-const WING_SHARE = { idle: 0.25, power: 0.7 };
+/** How fast the nose comes down after a touchdown, in rad/s: any faster, and the wings let the hull drop. */
+const LOWERING = 0.12;
+/**
+ * Share of the weight that the wings take while planing: less with the engine idling, to slow down, and more
+ * than all of it once the hull is fast enough to fly.
+ */
+const WING_SHARE = { idle: 0.25, power: 0.7, fast: 2 };
 /** Turns of a light aircraft on the water: rad/s when slow, and sideways g when fast. */
 const TURNING = { slow: 0.75, fast: 0.5 };
 /** Speeds in m/s between which the probes reach into the water: 90 to 200 km/h. */
@@ -30,8 +35,14 @@ export const helm = (airframe: Airframe, { yaw, roll }: Controls, speed: number)
   Math.min(TURNING.slow, (TURNING.fast * GRAVITY) / Math.max(speed, 1));
 
 /** The angle that carries enough of the weight on the wings, within what suits the hull. */
-export function ridingAngle({ throttle }: Controls, { steady, alphaPerG }: Sensors, pitch: number) {
-  const share = lerp(WING_SHARE.idle, WING_SHARE.power, ramp(0, 0.4, throttle));
+export function ridingAngle(
+  airframe: Airframe,
+  { throttle }: Controls,
+  { steady, alphaPerG, speed }: Sensors,
+  pitch: number,
+) {
+  const powered = lerp(WING_SHARE.fast, WING_SHARE.power, settling(airframe, speed));
+  const share = lerp(WING_SHARE.idle, powered, ramp(0, 0.4, throttle));
   return clamp(pitch + (share - steady) * alphaPerG, TRIM.least, TRIM.best);
 }
 
@@ -49,14 +60,14 @@ export function rideWater(
   const bank = Math.atan2(-sensors.right, sensors.up);
   const lean =
     ((clamp(controls.yaw + controls.roll, -1, 1) * 1.5) / airframe.wing.span) * ramp(5, 20, speed);
-  const rest = ridingAngle(controls, sensors, pitch);
+  const rest = ridingAngle(airframe, controls, sensors, pitch);
   const wanted =
     controls.pitch > 0
       ? lerp(rest, airframe.limits.alpha * 0.8, controls.pitch)
       : lerp(rest, TRIM.pressed, -controls.pitch);
   const pulling = clamp(controls.pitch * 3) * ramp(1.1, 1.35, reserve);
   return {
-    rates: [clamp((wanted - pitch) * 3, -0.4, 0.6), -turn, (bank - lean) * 3],
+    rates: [clamp((wanted - pitch) * 3, -LOWERING, 0.6), -turn, (bank - lean) * 3],
     grip: settling(airframe, speed) * (1 - pulling) * settled,
   };
 }
@@ -65,7 +76,7 @@ export function rideWater(
 export function workTanks(
   craft: Aircraft,
   { tank }: Airframe,
-  { drop, throttle }: Controls,
+  { drop, throttle, pitch, brake }: Controls,
   speed: number,
   dt: number,
 ) {
@@ -77,7 +88,8 @@ export function workTanks(
     speed > SCOOPING.from &&
     speed < SCOOPING.to &&
     craft.tank < 1 &&
-    throttle > 0.1 &&
+    (throttle > 0.1 || pitch < -0.3) &&
+    brake === 0 &&
     !drop;
   craft.probes = clamp(craft.probes + (scooping ? 2 : -1) * dt);
   craft.doors = clamp(craft.doors + (drop ? 4 : -3) * dt);

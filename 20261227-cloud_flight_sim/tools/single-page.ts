@@ -1,10 +1,10 @@
 import { globSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { minify } from 'terser';
 import { type Plugin, runnerImport } from 'vite';
 import { quotedWords, shortenProperties, WORD, webNames } from './names.ts';
-import { foldShaders, shortenShaders } from './wgsl.ts';
+import { abridge, foldShaders, shortenShaders } from './wgsl.ts';
 
 /** What the scripts have in quotes or search for, such as entry points of shaders and code to replace in them. */
 const quotedInScripts = () =>
@@ -25,12 +25,15 @@ async function readShaders() {
   ]);
 }
 
-/** Bytes that the page may take up when a server compresses it with Brotli. */
+/** Bytes that each page may take up when a server compresses it with Brotli. */
 const LIMIT = 128_000;
 
 async function shorten() {
-  const kept = quotedInScripts();
-  return shortenShaders(foldShaders(await readShaders(), kept), kept);
+  // None of them refers to a single letter.
+  const kept = quotedInScripts().filter((name) => name.length > 1);
+  const { shaders, ...names } = shortenShaders(foldShaders(await readShaders(), kept), kept);
+  const abridged = Object.entries(shaders).map(([file, code]) => [file, abridge(code)]);
+  return { shaders: Object.fromEntries(abridged) as typeof shaders, ...names };
 }
 
 /** Shortens a script further than the bundler does. `page` and its settings refer to some names in it. */
@@ -52,7 +55,7 @@ async function shrink(script: string, page: string, shaders: ReturnType<typeof s
   return code;
 }
 
-/** Builds the app into one HTML file without any other request. */
+/** Builds each page into one HTML file without any other request. */
 export function singlePage(): Plugin {
   let shaders: ReturnType<typeof shorten> | undefined;
   return {
@@ -61,17 +64,18 @@ export function singlePage(): Plugin {
     enforce: 'pre',
     async load(id) {
       const [path = ''] = id.split('?');
-      if (path.includes('/src/shaders/') && !path.endsWith('/index.ts')) {
+      if (/\/src\/shaders\/(?:constants\.ts|\w+\.wgsl)$/.test(path)) {
         shaders ??= shorten();
         const code = JSON.stringify((await shaders).shaders[basename(path)]);
-        return path.endsWith('.ts') ? `export const constants = ${code}` : `export default ${code}`;
+        const start = path.endsWith('.ts') ? 'export const constants =' : 'export default';
+        return `import { expand } from '${resolve('src/shaders/expand.ts')}'; ${start} expand(${code})`;
       }
       return undefined;
     },
     generateBundle: {
       order: 'post',
       async handler(_, bundle) {
-        const page = bundle['index.html'];
+        const page = Object.values(bundle).find(({ fileName }) => fileName.endsWith('.html'));
         if (page?.type !== 'asset' || !shaders)
           throw new Error('no page with shaders in the build');
         let html = String(page.source).replace(/>\s+</g, '><');
@@ -100,8 +104,8 @@ export function singlePage(): Plugin {
         const report = Object.entries(sizes).map(
           ([name, data]) => `${name} ${(Buffer.byteLength(data) / 1000).toFixed(1)} kB`,
         );
-        this.info(report.join(', '));
-        if (sizes.Brotli.length > LIMIT) this.error('the page has grown too large');
+        this.info(`${page.fileName}: ${report.join(', ')}`);
+        if (sizes.Brotli.length > LIMIT) this.error(`${page.fileName} has grown too large`);
       },
     },
   };

@@ -81,7 +81,9 @@ fn placed(in: WorldVertex, substance: u32) -> vec4f {
 fn worldVertex(in: WorldVertex) -> WorldVarying {
   let substance = u32(in.surface.w * 255.0 + 0.5);
   let p = placed(in, substance);
-  return WorldVarying(project(p.xyz), p.xyz, rotate(in.turn, in.normal.xyz), in.position, in.normal.xyz, vec4f(in.surface.xyz, p.w), in.shade, substance,
+  // Where fewer trees grow than are drawn, there is none.
+  let clip = select(project(p.xyz), vec4f(0.0, 0.0, 0.0, -1.0), in.at.w == 0.0);
+  return WorldVarying(clip, p.xyz, rotate(in.turn, in.normal.xyz), in.position, in.normal.xyz, vec4f(in.surface.xyz, p.w), in.shade, substance,
     vec4f(in.tint.rgb * in.tint.rgb, in.tint.a), vec4f(in.accent.rgb * in.accent.rgb, in.accent.a));
 }
 
@@ -90,8 +92,13 @@ fn groundBehind(uv: vec2f) -> f32 {
   // The texture was rendered through a jittered camera.
   let q = uv * frame.size - frame.jitter - 0.5;
   let f = fract(q);
-  let near = 1.0 / textureGather(0, surfaceDistance, linearClamp, (floor(q) + 1.0) / frame.size);
-  return 1.0 / mix(mix(near.w, near.z, f.x), mix(near.x, near.y, f.x), f.y);
+  // No sampler may come near this texture, not even to gather texels: many phones cannot filter 32-bit floats.
+  let limit = vec2i(frame.size) - 1;
+  let low = clamp(vec2i(floor(q)), vec2i(0), limit);
+  let high = min(low + 1, limit);
+  let near = 1.0 / vec4f(textureLoad(surfaceDistance, low, 0).r, textureLoad(surfaceDistance, vec2i(high.x, low.y), 0).r,
+    textureLoad(surfaceDistance, vec2i(low.x, high.y), 0).r, textureLoad(surfaceDistance, high, 0).r);
+  return 1.0 / mix(mix(near.x, near.y, f.x), mix(near.z, near.w, f.x), f.y);
 }
 
 /// Whether something at `range` lies on the land or water behind its pixel, rather than behind that.
@@ -347,7 +354,7 @@ fn shadowVertex(in: WorldVertex) -> ShadowVarying {
   let substance = u32(in.surface.w * 255.0 + 0.5);
   // Trees lose their shadows before their coarsest version. Behind the camera, those take no more time.
   let near = select(1.0, falloff(0.7 * shadowSight(), shadowSight(), length(in.at.xyz) / max(in.at.w, 0.3)), substance <= LEAF);
-  if (near <= 0.0) { return ShadowVarying(vec4f(0.0, 0.0, 0.0, -1.0), vec3f(0.0), 0.0, 0u); }
+  if (near <= 0.0 || in.at.w == 0.0) { return ShadowVarying(vec4f(0.0, 0.0, 0.0, -1.0), vec3f(0.0), 0.0, 0u); }
   let p = placed(in, substance);
   let steep = max(frame.light.y, 0.12);
   // Where the light would meet level ground, and from there on where it meets the slope.

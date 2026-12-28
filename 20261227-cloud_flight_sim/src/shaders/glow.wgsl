@@ -206,6 +206,15 @@ fn glowFragment(in: GlowVarying) -> @location(0) vec4f {
     light = intensity / sq(width) * (width / drawn) * haze * path * mix(henyeyGreenstein(mu, 0.6), 0.08, 0.3)
       * beamProfile(x) * exp(-along / 2500.0) * smoothstep(0.0, 6.0, along) * falloff(0.1, 1.0, along / BEAM_LENGTH);
     seen = smoothstep(-0.05, 0.05, ground / range - 1.0);
+    // It ends on a hillside, which it lights up.
+    let hit = dir * min(ground, 2e4) - in.lamp;
+    let far = dot(hit, in.axis);
+    if (far > 0.0 && landHeight(hit + in.lamp) > 1.0) {
+      let spot = in.radius + BEAM_SPREAD * far;
+      light = light * seen + 0.08 * intensity / sq(spot) * beamProfile(length(hit - in.axis * far) / spot)
+        * exp(-far / 2500.0) * falloff(-0.5, 0.8, in.corner.y);
+      seen = 1.0;
+    }
   }
   seen *= cloudsBefore(uv, range).a;
   return vec4f(light * seen * aerialPerspective(uv, range).a, 0.0);

@@ -72,7 +72,7 @@ const ENGINES: Record<AircraftModel, Engine> = {
     gain: SILENT,
     tone: [220, 620],
     whine: { pitch: [900, 1500], gain: [0.004, 0.006] },
-    roar: { tone: [130, 260], gain: [0.05, 0.16] },
+    roar: { tone: [130, 260], gain: [0.05, 0.28] },
   },
 };
 
@@ -175,7 +175,7 @@ export class FlightSound {
 
     set(turbine.frequency, at(sound.whine.pitch), 0.5);
     set(whine.gain, at(sound.whine.gain));
-    set(roar.gain, at(sound.roar.gain) + afterburner * 0.32, 0.25);
+    set(roar.gain, at(sound.roar.gain) + afterburner * 0.26, 0.25);
     set(roarTone.frequency, at(sound.roar.tone) + afterburner * 240, 0.3);
 
     set(wind.gain, Math.min((speed / 200) ** 2, 1.4) * (jet ? 0.1 : 0.16), 0.2);

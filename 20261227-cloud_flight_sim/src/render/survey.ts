@@ -1,4 +1,5 @@
 import type { ComputeKernel, Resources } from '../gpu/pass.ts';
+import { submit } from '../gpu/work.ts';
 
 const CAPACITY = 4096;
 /** Mirrors terrain_generate.wgsl. */
@@ -38,6 +39,7 @@ export class Survey {
   };
 
   async #measure(points: [number, number][]) {
+    if (points.length === 0) return new Float32Array();
     const device = this.#device;
     const size = points.length * 4;
     const staging = new DataView(new ArrayBuffer(points.length * POINT));
@@ -56,7 +58,7 @@ export class Survey {
     this.#generate.dispatch(pass, this.#resources, Math.ceil(points.length / 64));
     pass.end();
     encoder.copyBufferToBuffer(this.#heights, 0, readback, 0, size);
-    device.queue.submit([encoder.finish()]);
+    submit(device, encoder, 'survey');
     await readback.mapAsync(GPUMapMode.READ);
     const heights = new Float32Array(readback.getMappedRange()).slice();
     readback.destroy();

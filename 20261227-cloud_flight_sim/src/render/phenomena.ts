@@ -174,7 +174,7 @@ export class Phenomena {
 
   /** Rain and waterspouts, in front of the clouds and behind them. */
   draw(recorder: Recorder, to: readonly GPUTextureView[], resources: Resources) {
-    const pass = recorder.render('drawWeather', drawingTo(to, [0, 0, 0, 1]));
+    const pass = recorder.render('rain and lightning', drawingTo(to, [0, 0, 0, 1]));
     if (this.#visible) this.#draw?.blit(pass, resources);
     pass.end();
   }
