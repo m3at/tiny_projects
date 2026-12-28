@@ -95,11 +95,11 @@ fn reflectedClouds(p: vec3f, dir: vec3f, sky: vec3f) -> vec3f {
   for (var i = 0; i < 4; i++) {
     let q = p + dir * (entry + span * sq((f32(i) + 0.5) / 4.0));
     if (max(abs(q.x), abs(q.z)) > CLOUD_RANGE * 0.8) { break; }
-    let level = max(clipLevel(q, 0.0), 4u);
     let c = toCloudSpace(q);
+    let density = meanDensity(c, CLIP_LEVELS - 1u);
     let stride = span * (2.0 * f32(i) + 1.0) / 16.0;
-    let stepThrough = exp(-meanDensity(c, level) * EXTINCTION * min(stride, 400.0));
-    let depths = sampleLight(c, level);
+    let stepThrough = exp(-density * EXTINCTION * min(stride, 400.0));
+    let depths = sampleLight(c, CLIP_LEVELS - 1u);
     let lit = octaveScattering(dot(dir, frame.light), depths.r, depths);
     let source = direct * lit.sun + mix(ambient.ground, ambient.sky, lit.sky);
     light += through * (1.0 - stepThrough) * source;

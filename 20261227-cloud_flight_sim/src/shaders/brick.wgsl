@@ -1,4 +1,4 @@
-// Columns of the clipmap scheduled for an update. All bricks in one dispatch share a level.
+// Columns of the clipmap scheduled for an update. A dispatch may hold bricks of several levels.
 
 struct Brick {
   coord: vec2i,

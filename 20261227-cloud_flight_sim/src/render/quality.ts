@@ -12,10 +12,6 @@ export type Quality = {
   budget: { high: number; aim: number; idle: number };
   /** Refreshes of the screen that come sooner than this after a frame, in ms, pass without one. */
   pause: number;
-  /** Texels of the haze across, down and into the view. */
-  haze: readonly [number, number, number];
-  /** How many times longer what changes slowly may take: the light in the clouds, and the sky. */
-  patience: 1 | 2;
   /**
    * Whether the flight begins before what is not in view then has compiled, which goes on in the background. In
    * Firefox that would hold up frames.
@@ -29,8 +25,6 @@ export const DESKTOP: Quality = {
   density: { screen: 4, solid: 4, coarse: 1.4, scene: 4 },
   budget: { high: 13.5, aim: 12, idle: 6.5 },
   pause: 0,
-  haze: [128, 80, 64],
-  patience: 1,
   early: false,
 };
 
@@ -43,8 +37,6 @@ const PHONE: Quality = {
   budget: { high: Number.POSITIVE_INFINITY, aim: Number.POSITIVE_INFINITY, idle: 6.5 },
   // Every other refresh at 120 Hz, which halves the heat, but all of them at 90 Hz.
   pause: 10,
-  haze: [96, 48, 48],
-  patience: 2,
   early: true,
 };
 export const MOBILE: Quality = {

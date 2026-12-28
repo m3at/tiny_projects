@@ -3,7 +3,6 @@ import type { ComputeKernel, Resources } from '../gpu/pass.ts';
 import type { Recorder } from '../gpu/recorder.ts';
 import type { Part } from '../gpu/work.ts';
 import { BRICKS_PER_LEVEL, BrickBuffer, Clipmap } from './clipmap.ts';
-import type { Quality } from './quality.ts';
 import { bakeNoise, type Samplers, type VolumeKernels } from './resources.ts';
 
 // Mirrors the constants in clouds.wgsl and brick.wgsl.
@@ -13,8 +12,9 @@ const BRICK = 16;
 const CLIP_SIZE = 256;
 const LIGHT_SIZE = 128;
 
-/** Frames over which the whole light volume is refreshed, for those without patience. */
-const LIGHT_CYCLE = 64;
+/** Frames over which the whole light volume is refreshed, and those for it while a storm forms. */
+const LIGHT_CYCLE = 128;
+const HURRIED_CYCLE = 8;
 /** Enough for a whole row and column per level, so that fast flight never outruns the clipmap. */
 const BRICKS_PER_FRAME = 32;
 
@@ -30,11 +30,9 @@ export class CloudField {
   readonly #clipmap = new Clipmap(LEVELS, BRICK * VOXEL);
   readonly #generateBricks: BrickBuffer;
   readonly #lightBricks: BrickBuffer;
-  readonly #lightCycle: number;
   #lightPhase = 0;
 
-  constructor(device: GPUDevice, samplers: Samplers, kernels: VolumeKernels, quality: Quality) {
-    this.#lightCycle = LIGHT_CYCLE * quality.patience;
+  constructor(device: GPUDevice, samplers: Samplers, kernels: VolumeKernels) {
     const noise = bakeNoise(device, samplers, kernels);
     this.baked = noise.baked;
     this.#generate = kernels.generate;
@@ -75,7 +73,7 @@ export class CloudField {
     const generated = this.#clipmap.advance(x, z, flush ? BRICKS_PER_LEVEL : BRICKS_PER_FRAME);
     if (generated.some((batch) => batch.length > 0)) {
       const parts: Part[] = [];
-      this.#generateBricks.upload(generated, (count, _level, bricks) => {
+      this.#generateBricks.upload(generated, (count, bricks) => {
         const bound = { ...resources, volumeOut: this.#clipOut, bricks };
         parts.push((pass) => {
           this.#generate.dispatch(pass, bound, (count * BRICK) / 8, BRICK / 8);
@@ -84,17 +82,20 @@ export class CloudField {
       recorder.computeAll('cloud shapes', parts, flush);
     }
 
-    const cycle = flush ? 1 : forming ? LIGHT_CYCLE / 8 : this.#lightCycle;
+    const cycle = flush ? 1 : forming ? HURRIED_CYCLE : LIGHT_CYCLE;
     // Fresh bricks are lit right away; the rest take turns.
     const turns = this.#clipmap.every(cycle, x, z, this.#lightPhase % cycle);
     const lit = turns.map((turn, level) => [...turn, ...(flush ? [] : (generated[level] ?? []))]);
-    this.#lightPhase = (this.#lightPhase + 1) % this.#lightCycle;
+    this.#lightPhase = (this.#lightPhase + 1) % LIGHT_CYCLE;
     const { light } = storm ?? { light: this.#light };
     const parts: Part[] = [];
-    this.#lightBricks.upload(lit, (count, level, bricks) => {
+    // Every dispatch waits for the last, so where there are few bricks, all levels share one.
+    const together = lit.flat();
+    const batches = together.length > BRICKS_PER_LEVEL ? lit : [together];
+    this.#lightBricks.upload(batches, (count, bricks) => {
       const bound = { ...resources, volumeOut: this.#lightOut, bricks };
       const [across, along] = [(count * BRICK) / 2 / 8, BRICK / 2 / 8];
-      parts.push((pass) => light.dispatch(pass, bound, across, along, LIGHT_SIZE / 2 / 2 ** level));
+      parts.push((pass) => light.dispatch(pass, bound, across, along, LIGHT_SIZE / 2));
     });
     recorder.computeAll('cloud light', parts, flush);
   }

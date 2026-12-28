@@ -16,7 +16,6 @@ import { Recorder } from '../../src/gpu/recorder.ts';
 import { networkWgsl } from '../../src/model/network.ts';
 import { WORLD_WRAP } from '../../src/render/clipmap.ts';
 import { CloudField } from '../../src/render/cloud-field.ts';
-import { DESKTOP } from '../../src/render/quality.ts';
 import { createSamplers, createVolumeKernels } from '../../src/render/resources.ts';
 import { frameShader, scatteringShader } from '../../src/shaders/index.ts';
 
@@ -54,7 +53,7 @@ const buffers = {
   tallies: storage(POINTS * 16),
 };
 const globals = { ...samplers, frame: { buffer: frameBuffer } };
-const clouds = new CloudField(device, samplers, createVolumeKernels(device), DESKTOP);
+const clouds = new CloudField(device, samplers, createVolumeKernels(device));
 const code = `${scatteringShader(networkWgsl(null))}\n${readFileSync(new URL('./path_trace.wgsl', import.meta.url), 'utf8')}`;
 const pick = new ComputeKernel(device, code, 'pickPoints');
 const trace = new ComputeKernel(device, code, 'tracePaths');

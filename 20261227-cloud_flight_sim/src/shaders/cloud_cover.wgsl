@@ -22,9 +22,10 @@ fn coverAt(block: vec2u) -> f32 {
   const MARGIN = 4.0;
   let reach = (f32(COVER_BLOCK) * 0.5 + MARGIN) / frame.size;
   if (previous.z <= 0.0 || any(abs(previous.xy - 0.5) > 0.5 - reach)) { return 0.0; }
-  // After a jump of the camera another cloud, or none, was there.
-  let before = textureLoad(resolvedDistance, vec2i(previous.xy * size), 0).r;
-  if (abs(before - cloudAt) > 0.1 * cloudAt) { return 0.0; }
+  // After a jump of the camera another cloud, or none, was there. One gap is enough to tell.
+  let middle = vec2i(previous.xy * size);
+  let before = textureLoad(resolvedDistance, middle, 0).r;
+  if (abs(before - cloudAt) > 0.1 * cloudAt || textureLoad(resolvedClouds, middle, 0).a > 0.002) { return 0.0; }
   var through = vec4f(0.0);
   var farthest = 0.0;
   for (var y = -1.0; y < 1.1; y += 0.4) {

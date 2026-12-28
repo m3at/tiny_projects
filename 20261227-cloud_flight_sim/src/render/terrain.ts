@@ -124,7 +124,7 @@ export class Terrain {
         }
       }
     });
-    this.#bricks.upload(batches, (count, level, bricks) =>
+    this.#bricks.upload(batches, (count, bricks, level) =>
       visits.push((pass) => {
         const resources = { ...globals, ...this.#outputs, bricks };
         this.#generate.dispatch(pass, resources, (count * RAW) / 8, RAW / 8);

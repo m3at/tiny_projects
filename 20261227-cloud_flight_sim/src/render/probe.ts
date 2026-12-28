@@ -5,7 +5,7 @@ import { probeShader } from '../shaders/index.ts';
 import type { Sea } from '../sim/flight.ts';
 
 /** Size of the result. */
-const BYTES = 32;
+const BYTES = 64;
 
 /** Samples the world around one point on the GPU and reads the result back a few frames later. */
 export class Probe {
@@ -73,12 +73,12 @@ export class Probe {
     return () => {
       void this.#readback.mapAsync(GPUMapMode.READ).then(() => {
         const result = new Float32Array(this.#readback.getMappedRange());
-        const [ground = 0, cloud = 0, rise = 0, detour = 0, height = 0, sx = 0, sz = 0, lower = 0] =
+        const [ground = 0, cloud = 0, rise = 0, , height = 0, sx = 0, sz = 0, lower = 0, ...turns] =
           result;
         this.ground = ground;
         this.cloud = cloud;
         this.rise = rise;
-        this.detour = detour;
+        this.detour = Math.min(...turns.slice(0, 7));
         this.lower = lower;
         this.sea = { x, z, height, slope: [sx, sz] };
         this.#readback.unmap();

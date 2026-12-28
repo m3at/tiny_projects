@@ -46,7 +46,8 @@ export class Ocean {
     };
   }
 
-  update(recorder: Recorder, globals: Resources, camera: Vec3, windSpeed: number) {
+  /** With `moving`, waves go on to the time of the frame. */
+  update(recorder: Recorder, globals: Resources, camera: Vec3, windSpeed: number, moving: boolean) {
     // Tile offsets are reduced in double precision so waves stay put far from the origin.
     const origin = WAVE_LENGTHS.flatMap((length) => [
       (camera[0] / length) % 1,
@@ -55,6 +56,7 @@ export class Ocean {
       0,
     ]);
     this.#device.queue.writeBuffer(this.#origin.buffer, 0, new Float32Array(origin));
+    if (!moving) return;
 
     const resources = { ...globals, ...this.#internal };
     const pass = recorder.compute('sea waves');

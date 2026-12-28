@@ -14,10 +14,11 @@ struct ProbeOut {
   land: f32,
   cloud: f32,
   rise: f32,
-  detour: f32,
   // Height of the sea, and its rise per metre along x and z.
   sea: vec3f,
   lower: f32,
+  // Slopes of the climbs that clear the land in several turns.
+  detours: array<f32, TURNS>,
 }
 
 // How far ahead to look for rising land, in seconds, and the height to clear it by, in metres.
@@ -29,7 +30,7 @@ const CLEARLY = 80.0;
 // The same for the last way out of a valley, the turns to try, and seconds to react.
 const DETOUR = 4.0;
 const DETOUR_MARGIN = 25.0;
-const TURNS = 7;
+const TURNS = 7u;
 const REACTION = 0.6;
 // Seconds before the rock around an arch at which a pilot has to be on the way through, and before its
 // surroundings from which on it is too late to climb over it instead.
@@ -48,38 +49,39 @@ fn archRoom() -> f32 {
 /// Turns a direction on the map by an angle in radians.
 fn towardsRight(angle: f32) -> mat2x2f { return mat2x2f(cos(angle), sin(angle), -sin(angle), cos(angle)); }
 
-/// Slope of the climb that clears the land in the easiest of several turns. Land that a pull-up could
-/// still clear if it started later does not count.
-fn detourSlope() -> f32 {
+/// Slope of the climb that clears the land in one of several turns. Land that a pull-up could still clear if it
+/// started later does not count.
+fn detourSlope(i: u32) -> f32 {
   let p = probeAt.position;
   let speed = max(length(probeAt.velocity.xz), 1.0);
   let radius = speed * speed / probeAt.agility;
   let stretch = speed * DETOUR / f32(OUTLOOK_STEPS);
   let room = archRoom();
-  var easiest = 100.0;
-  for (var i = 0; i < TURNS; i++) {
-    let bend = (f32(i) / f32(TURNS - 1) * 2.0 - 1.0) * stretch / radius;
-    let turn = towardsRight(bend);
-    var heading = probeAt.velocity.xz / speed;
-    var q = p;
-    var slope = -100.0;
-    for (var j = 1; j <= OUTLOOK_STEPS; j++) {
-      q += vec3f(heading.x, probeAt.velocity.y / speed, heading.y) * stretch;
-      heading = turn * heading;
-      let height = landAt(q, room);
-      let above = height + DETOUR_MARGIN - altitudeAt(p);
-      let travelled = stretch * f32(j);
-      if (height > 0.0 && above > 0.0 && travelled < speed * REACTION + sqrt(2.0 * radius * above)) {
-        slope = max(slope, above / travelled);
-      }
+  let bend = (f32(i) / f32(TURNS - 1u) * 2.0 - 1.0) * stretch / radius;
+  let turn = towardsRight(bend);
+  var heading = probeAt.velocity.xz / speed;
+  var q = p;
+  var slope = -100.0;
+  for (var j = 1; j <= OUTLOOK_STEPS; j++) {
+    q += vec3f(heading.x, probeAt.velocity.y / speed, heading.y) * stretch;
+    heading = turn * heading;
+    let height = landAt(q, room);
+    let above = height + DETOUR_MARGIN - altitudeAt(p);
+    let travelled = stretch * f32(j);
+    if (height > 0.0 && above > 0.0 && travelled < speed * REACTION + sqrt(2.0 * radius * above)) {
+      slope = max(slope, above / travelled);
     }
-    easiest = min(easiest, slope);
   }
-  return easiest;
+  return slope;
 }
 
-@compute @workgroup_size(1)
-fn probeMain() {
+/// One invocation for each turn, and the last for all else, as one alone would keep the others waiting.
+@compute @workgroup_size(8)
+fn probeMain(@builtin(local_invocation_index) i: u32) {
+  if (i < TURNS) {
+    probeOut.detours[i] = detourSlope(i);
+    return;
+  }
   let p = probeAt.position;
   let cloudAt = clipAt(toCloudSpace(p), clipLevel(p, 0.0));
   let room = archRoom();
@@ -101,11 +103,9 @@ fn probeMain() {
       rise = max(rise, (height + MARGIN - altitudeAt(p)) / max(speed * time, 1.0));
     }
   }
-  let land = landAt(p, 1.0);
-  let wave = swell(p.xz, HULL_WAVES, 3u) * shelter(-landHeight(p));
-  probeOut = ProbeOut(
-    land,
-    textureSampleLevel(clipField, linearRepeat, cloudAt, 0.0).g,
-    rise, detourSlope(), wave.zxy,
-    clamp(lower / (CLEARLY * f32(OUTLOOK_STEPS)), -1.0, 1.0));
+  probeOut.land = landAt(p, 1.0);
+  probeOut.cloud = textureSampleLevel(clipField, linearRepeat, cloudAt, 0.0).g;
+  probeOut.rise = rise;
+  probeOut.sea = (swell(p.xz, HULL_WAVES, 3u) * shelter(-landHeight(p))).zxy;
+  probeOut.lower = clamp(lower / (CLEARLY * f32(OUTLOOK_STEPS)), -1.0, 1.0);
 }

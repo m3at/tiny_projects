@@ -127,7 +127,10 @@ export class World {
   readonly #clearings: GPUBuffer;
   readonly #tiles: GPUBuffer;
   readonly #population = new Population();
-  readonly #staging = new DataView(new ArrayBuffer(PROPS * INSTANCE));
+  readonly #staging = new Float32Array((PROPS * INSTANCE) / 4);
+  /** The same memory. */
+  readonly #bytes = new Uint8ClampedArray(this.#staging.buffer);
+  readonly #lights = new Float32Array(GLOWS * GLOW);
   readonly #glows: GPUBuffer;
   readonly #planting: Resources;
   readonly #shining: Resources;
@@ -250,13 +253,10 @@ export class World {
     population.update(view, aircraft, sun, gloom, Math.atan2(wind[0], -wind[1]), time);
     const count = this.#stage();
     const { queue } = this.#device;
-    queue.writeBuffer(this.#props, 0, this.#staging.buffer, 0, count * INSTANCE);
-    const glows = population.glows.slice(0, GLOWS);
-    this.#glowCount = glows.length;
-    const floats = ({ at, radius, color, grounded, axis, kind }: Glow) => [
-      ...[...at, radius, ...color, grounded ? 1 : 0, ...axis, kind],
-    ];
-    queue.writeBuffer(this.#glows, 0, new Float32Array(glows.flatMap(floats)));
+    queue.writeBuffer(this.#props, 0, this.#staging, 0, (count * INSTANCE) / 4);
+    this.#glowCount = Math.min(population.glows.length, GLOWS);
+    for (let i = 0; i < this.#glowCount; i++) this.#light(i * GLOW, population.glows[i] as Glow);
+    queue.writeBuffer(this.#glows, 0, this.#lights, 0, this.#glowCount * GLOW);
     const clearings = new Float32Array(CLEARINGS * 4);
     clearings.set(population.clearings.slice(0, CLEARINGS).flat());
     queue.writeBuffer(this.#clearings, 0, clearings);
@@ -309,7 +309,7 @@ export class World {
     }
     // The buffer is processed in groups, whose remainder has to stay inert.
     for (let i = count; i < Math.min(Math.ceil(count / 64) * 64, PROPS); i++) {
-      this.#staging.setFloat32(i * INSTANCE + 12, 0, true);
+      this.#staging[(i * INSTANCE) / 4 + 3] = 0;
     }
     return Math.min(Math.ceil(count / 64) * 64, PROPS);
   }
@@ -318,18 +318,32 @@ export class World {
     index: number,
     { at, scale, turn, tint, accent, random, grounded, samples, phase }: Instance,
   ) {
-    const view = this.#staging;
-    const start = index * INSTANCE;
-    [...at, scale, ...turn].forEach((value, k) => {
-      view.setFloat32(start + k * 4, value, true);
-    });
-    [tint, accent].forEach((color, k) => {
-      [...color.map(Math.sqrt), random].forEach((value, c) => {
-        view.setUint8(start + 32 + k * 4 + c, Math.min(Math.round(value * 255), 255));
-      });
-    });
-    view.setFloat32(start + 40, (grounded ? 1 : 0) + 2 * samples, true);
-    view.setFloat32(start + 44, phase, true);
+    // Called hundreds of times per image, so it makes no arrays.
+    const [floats, bytes] = [this.#staging, this.#bytes];
+    const start = (index * INSTANCE) / 4;
+    let i = start;
+    for (const value of at) floats[i++] = value;
+    floats[i++] = scale;
+    for (const value of turn) floats[i++] = value;
+    i *= 4;
+    for (const value of tint) bytes[i++] = Math.sqrt(value) * 255;
+    bytes[i++] = random * 255;
+    for (const value of accent) bytes[i++] = Math.sqrt(value) * 255;
+    bytes[i++] = random * 255;
+    floats[start + 10] = (grounded ? 1 : 0) + 2 * samples;
+    floats[start + 11] = phase;
+  }
+
+  /** Writes a glow into memory, as in glow.wgsl. */
+  #light(start: number, { at, radius, color, grounded, axis, kind }: Glow) {
+    const floats = this.#lights;
+    let i = start;
+    for (const value of at) floats[i++] = value;
+    floats[i++] = radius;
+    for (const value of color) floats[i++] = value;
+    floats[i++] = grounded ? 1 : 0;
+    for (const value of axis) floats[i++] = value;
+    floats[i] = kind;
   }
 
   /** Comes after the backdrop and before anything translucent. */

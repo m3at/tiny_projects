@@ -29,7 +29,16 @@ const LANDMARK: Island = {
   kind: 'volcano',
 };
 
-export function islandIn(i: number, j: number): Island | undefined {
+/** Those that have been asked for, by cell. Every image asks for hundreds. */
+const known = new Map<number, Island | undefined>();
+
+export function islandIn(i: number, j: number) {
+  const key = i * 1e6 + j;
+  if (!known.has(key)) known.set(key, place(i, j));
+  return known.get(key);
+}
+
+function place(i: number, j: number): Island | undefined {
   if (i === LANDMARK.cell[0] && j === LANDMARK.cell[1]) return LANDMARK;
   const h = hash22(i, j, 7);
   if (h[3] > 0.62) return undefined;

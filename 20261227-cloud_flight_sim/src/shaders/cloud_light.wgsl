@@ -6,6 +6,7 @@ var volumeOut: texture_storage_3d<rgba16float, write>;
 @compute @workgroup_size(8, 8)
 fn lightMain(@builtin(global_invocation_id) id: vec3u) {
   let brick = bricks[id.x / 8u];
+  if (id.z >= u32(LIGHT_SIZE * 0.5) >> brick.level) { return; }
   let voxel = VOXEL * 2.0 * f32(1u << brick.level);
   let column = brick.coord * 8 + vec2i(i32(id.x % 8u), i32(id.y));
   let p = (vec3f(f32(column.x), f32(id.z), f32(column.y)) + 0.5) * voxel;

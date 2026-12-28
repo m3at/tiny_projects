@@ -18,15 +18,16 @@ const SLOT_SIZE = BRICKS_PER_LEVEL * STRIDE;
 /** Most bricks to work on at once. */
 const PORTION = 64;
 
-type Brick = { x: number; z: number };
+type Place = { x: number; z: number };
+type Brick = Place & { level: number };
 
 const wrap = (n: number) => ((n % SIDE) + SIDE) % SIDE;
 
 /** Toroidal slot a brick occupies in its level. */
-export const brickSlot = ({ x, z }: Brick) => wrap(z) * SIDE + wrap(x);
+export const brickSlot = ({ x, z }: Place) => wrap(z) * SIDE + wrap(x);
 
 /** The bricks of a level that belong around a position, or every nth of them, for bricks `size` metres wide. */
-export function wantedBricks(x: number, z: number, size: number, first = 0, every = 1): Brick[] {
+export function wantedBricks(x: number, z: number, size: number, first = 0, every = 1): Place[] {
   const x0 = Math.round(x / size) - SIDE / 2;
   const z0 = Math.round(z / size) - SIDE / 2;
   return Array.from({ length: BRICKS_PER_LEVEL / every }, (_, k) => {
@@ -56,7 +57,7 @@ export class Clipmap {
   /** Every nth brick of each level, whether it is there or not. */
   every(n: number, x: number, z: number, first: number): Brick[][] {
     return this.#resident.map((_, level) =>
-      wantedBricks(x, z, this.#brickSize * 2 ** level, first, n),
+      wantedBricks(x, z, this.#brickSize * 2 ** level, first, n).map((b) => ({ ...b, level })),
     );
   }
 
@@ -66,14 +67,14 @@ export class Clipmap {
       const size = this.#brickSize * 2 ** level;
       const centre = `${Math.round(x / size)},${Math.round(z / size)}`;
       if (this.#complete[level] === centre) return [];
-      const distance = (b: Brick) => Math.hypot((b.x + 0.5) * size - x, (b.z + 0.5) * size - z);
+      const distance = (b: Place) => Math.hypot((b.x + 0.5) * size - x, (b.z + 0.5) * size - z);
       const missing = wantedBricks(x, z, size)
         .filter((b) => resident[brickSlot(b)] !== `${b.x},${b.z}`)
         .sort((a, b) => distance(a) - distance(b));
       const batch = missing.slice(0, budget);
       this.#complete[level] = missing.length > budget ? undefined : centre;
       for (const b of batch) resident[brickSlot(b)] = `${b.x},${b.z}`;
-      return batch;
+      return batch.map((b) => ({ ...b, level }));
     });
   }
 }
@@ -96,18 +97,18 @@ export class BrickBuffer {
     );
   }
 
-  /** Uploads the bricks of each level and visits the levels that have any, one portion after the other. */
+  /** Uploads batches of bricks, as many as there are levels at most, and visits one portion after the other. */
   upload(
     batches: Brick[][],
-    visit: (count: number, level: number, bricks: GPUBufferBinding) => void,
+    visit: (count: number, bricks: GPUBufferBinding, batch: number) => void,
   ) {
-    batches.forEach((batch, level) => {
+    batches.forEach((batch, i) => {
       if (batch.length === 0) return;
-      const data = new Int32Array(batch.flatMap((b) => [b.x, b.z, level, 0]));
-      this.#device.queue.writeBuffer(this.#buffer, level * SLOT_SIZE, data);
-      this.#slots[level]?.forEach((slot, i) => {
-        const count = Math.min(batch.length - i * PORTION, PORTION);
-        if (count > 0) visit(count, level, slot);
+      const data = new Int32Array(batch.flatMap((b) => [b.x, b.z, b.level, 0]));
+      this.#device.queue.writeBuffer(this.#buffer, i * SLOT_SIZE, data);
+      this.#slots[i]?.forEach((slot, portion) => {
+        const count = Math.min(batch.length - portion * PORTION, PORTION);
+        if (count > 0) visit(count, slot, i);
       });
     });
   }

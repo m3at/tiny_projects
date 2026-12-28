@@ -34,14 +34,10 @@ fn scatteringFeatures(
   // Mean density around the point and towards the sun, at radii that double from VOXEL. Written out
   // because Firefox guards every computed array index. Radii below that of the level are all the same.
   x[1] = cloud.mean;
-  x[2] = x[1];
-  if (level < 1u) { x[2] = meanDensity(c, 1u); }
-  x[3] = x[2];
-  if (level < 2u) { x[3] = meanDensity(c, 2u); }
-  x[4] = x[3];
-  if (level < 3u) { x[4] = meanDensity(c, 3u); }
-  x[5] = x[4];
-  if (level < 4u) { x[5] = meanDensity(c, 4u); }
+  x[2] = meanDensity(c, max(1u, level));
+  x[3] = meanDensity(c, max(2u, level));
+  x[4] = meanDensity(c, max(3u, level));
+  x[5] = meanDensity(c, max(4u, level));
   x[6] = meanDensity(c + frame.light * 48.0, level);
   x[7] = meanDensity(c + frame.light * 96.0, max(1u, level));
   x[8] = meanDensity(c + frame.light * 192.0, max(2u, level));

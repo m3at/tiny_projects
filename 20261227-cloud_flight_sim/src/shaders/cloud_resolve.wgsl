@@ -31,7 +31,8 @@ fn resolveClouds(in: FullscreenVarying) -> CloudLayer {
       mean += s;
       square += s * s;
       clearest = max(clearest, s.a);
-      if (s.a < 0.98) { closest = min(closest, textureLoad(cloudDistance, at, 0).r); }
+      // Looked up in any case, since waiting for the decision takes longer.
+      closest = min(closest, select(CLOUD_RANGE, textureLoad(cloudDistance, at, 0).r, s.a < 0.98));
     }
   }
   if (closest == CLOUD_RANGE) { return CloudLayer(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(CLOUD_RANGE)); }

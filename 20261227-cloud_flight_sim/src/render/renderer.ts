@@ -61,6 +61,8 @@ const NOWHERE = Array(2).fill({ x: 1e9, z: 1e9, heading: 0 });
 const MIRROR_SCALE = 0.5;
 /** Up to this height in metres above the water, the aircraft and the camera see that image. */
 const MIRROR_ALTITUDE = 70;
+/** Below this height in metres of the camera, it shows how smoothly the waves move. */
+const WAVE_ALTITUDE = 70;
 /** Below this height in metres of the camera, ripples and the image of the aircraft in the water may show. */
 const CLOSE_ALTITUDE = 250;
 /** Mirrors terrain.wgsl. */
@@ -184,8 +186,8 @@ export class Renderer {
     this.#globals = { ...samplers, frame: this.#frame.binding };
     const volumes = createVolumeKernels(device);
     const layers = createLayerKernels(device);
-    this.#atmosphere = new Atmosphere(device, volumes, quality);
-    this.#clouds = new CloudField(device, samplers, volumes, quality);
+    this.#atmosphere = new Atmosphere(device, volumes);
+    this.#clouds = new CloudField(device, samplers, volumes);
     this.#cloudBounds = new CloudBounds(device);
     this.#tempestField = new TempestField(device);
     this.#ash = new AshPlume(device);
@@ -506,7 +508,10 @@ export class Renderer {
       wind,
       this.clock.time,
     );
-    this.#ocean.update(recorder, globals, view.position, scene.wind);
+    // From high up nobody sees that the waves move in every other image only, where the sky does not change.
+    const near = view.position[1] < WAVE_ALTITUDE;
+    const moving = near || this.clock.index % 2 === 1 || this.#settled === 0;
+    this.#ocean.update(recorder, globals, view.position, scene.wind, moving);
     const readProbe = this.probe.update(
       recorder,
       world,

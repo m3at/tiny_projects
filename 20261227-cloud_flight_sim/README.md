@@ -147,10 +147,9 @@ first image can do without compiles after it (`Renderer.complete`). That holds u
 computer the flight begins when it is over: at once, unless the browser has never seen the shaders. Phones
 compile what is not in view at first during the flight.
 
-`quality.ts` says what phones do differently: fewer pixels, a coarser haze, and slower updates of what
-changes slowly. Their drivers give up on work that keeps the GPU busy for some two seconds, so whatever is baked at
-the start reaches it in small parts. A phone that loses its graphics device nevertheless starts again once,
-with less.
+`quality.ts` says how many pixels computers and phones draw, and how long a frame may take. Drivers of phones give
+up on work that keeps the GPU busy for some two seconds, so whatever is baked at the start reaches it in small
+parts. A phone that loses its graphics device nevertheless starts again once, with less.
 
 ## How it flies
 

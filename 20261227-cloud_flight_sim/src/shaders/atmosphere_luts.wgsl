@@ -88,7 +88,8 @@ fn skyViewMain(@builtin(global_invocation_id) id: vec3u) {
   let v = uv.y * 2.0 - 1.0;
   let elevation = clamp(horizonAngle(r) + sign(v) * v * v * (PI * 0.5 + 0.05), -PI * 0.5, PI * 0.5);
   let azimuth = uv.x * uv.x * PI;
-  let slice = select(id.z, frame.index % 2u, frame.night > 0.0 && frame.reset < 1.0);
+  // At night, both take turns.
+  let slice = select(id.z, frame.index / 2u % 2u, frame.night > 0.0 && frame.reset < 1.0);
   let lunar = slice == 1u;
   let height = select(frame.sun.y, frame.moon.y, lunar);
   let illuminance = select(frame.sunlight, frame.moonlight * MOONLIT_AIR, lunar);
