@@ -8,3 +8,5 @@ Do not commit:
 - Reports, figures, result dumps, checkpoints or datasets.
 
 Commit the code, the configuration and the small inputs that a task reads. Small result files that a demo's docs cite may stay when no other copy exists.
+
+One exception: projects with visuals can (and should) have a showcase picture in the README (appropriately compressed and sized).
