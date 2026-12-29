@@ -1,4 +1,4 @@
-/** There is no usable WebGPU adapter. */
+/** There is no WebGPU, or none for this graphics chip. */
 export class GpuUnavailable extends Error {}
 
 /** The GPU in use and the first thing that went wrong with it, for who has to find out why. */
@@ -9,7 +9,7 @@ export async function requestGpu(gpu: GPU | undefined = globalThis.navigator?.gp
   const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new GpuUnavailable('no WebGPU adapter');
 
-  const { vendor, architecture, description } = adapter.info;
+  const { vendor, architecture, description } = adapter.info ?? {};
   report.push([vendor, architecture, description].filter(Boolean).join(' '));
   const optional: GPUFeatureName[] = ['timestamp-query'];
   const device = await adapter.requestDevice({

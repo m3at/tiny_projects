@@ -10,6 +10,7 @@
     "check": "tsc && biome check . && vitest run",
     "format": "biome check --write .",
     "test": "vitest",
+    "safari": "swift tools/safari.swift",
     "shot": "node tools/shot.ts",
     "tour": "node tools/tour.ts",
     "train": "node --import ./tools/raw-loader.ts tools/train/dataset.ts && uv run tools/train/fit.py"

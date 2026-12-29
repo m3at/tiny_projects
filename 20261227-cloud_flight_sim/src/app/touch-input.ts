@@ -109,6 +109,8 @@ export class TouchInput {
       up: (id: number) => void;
     },
   ) {
+    // Or Safari takes a finger from the edge of the screen for a step back.
+    target.addEventListener('touchstart', (e) => e.preventDefault());
     target.addEventListener('pointerdown', (e) => {
       target.setPointerCapture(e.pointerId);
       on.down(e.pointerId, onPage(e), e.target as Element);

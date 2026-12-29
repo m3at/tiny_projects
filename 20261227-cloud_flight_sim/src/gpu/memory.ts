@@ -16,8 +16,11 @@ export const createStorageTexture = (
     ...options,
   });
 
-export const createVolume = (device: GPUDevice, size: readonly number[]) =>
-  createStorageTexture(device, size, { dimension: '3d' }).createView();
+export const createVolume = (
+  device: GPUDevice,
+  size: readonly number[],
+  format: GPUTextureFormat = 'rgba16float',
+) => createStorageTexture(device, size, { dimension: '3d', format }).createView();
 
 /** One view for each mip level of a texture with layers. */
 export const mipsOf = (texture: GPUTexture) =>

@@ -85,6 +85,30 @@ test('the resolution never swings in an unchanging view', () => {
   }
 });
 
+test('a browser that shows 30 frames per second to save power costs no detail', () => {
+  const detail = new AutoDetail(1, MOBILE.budget);
+  carry(detail, 5, 60, () => 0.9);
+  carry(detail, 40, 30, () => 0.9);
+  expect(detail.scale).toBe(1);
+  carry(detail, 200, 30, () => 0.9);
+  expect(detail.scale).toBe(1);
+  expect(detail.exhausted).toBe(false);
+  // Late frames count again once the browser stops that.
+  carry(detail, 20, 60, () => 0.9);
+  carry(detail, 30, 60, () => 1.6);
+  expect(detail.scale).toBeLessThan(0.95);
+});
+
+test('a phone that is late even at the lowest resolution needs other means', () => {
+  const detail = new AutoDetail(1, MOBILE.budget);
+  carry(detail, 30, 60, () => 6);
+  expect(detail.exhausted).toBe(true);
+  // Even if less resolution does not help at all.
+  const slower = new AutoDetail(1, MOBILE.budget);
+  for (let t = 0; t < 30; t += 0.05) slower.update(0.05, 13, MOBILE.density.scene);
+  expect(slower.exhausted).toBe(true);
+});
+
 /** Seconds that a phone's GPU takes for a frame `load(t)` times the normal one, on a screen of `hertz`. */
 function carry(detail: AutoDetail, seconds: number, hertz: number, load: (t: number) => number) {
   let [late, frames] = [0, 0];

@@ -158,8 +158,9 @@ export class FlightSound {
       turbine,
       beds,
     } = this.#graph;
-    if (context.state === (this.enabled ? 'suspended' : 'running')) {
-      void (this.enabled ? context.resume() : context.suspend());
+    // Safari has a third state, after a phone call for example.
+    if (this.enabled !== (context.state === 'running')) {
+      (this.enabled ? context.resume() : context.suspend()).catch(() => {});
     }
     const now = context.currentTime;
     const set = (parameter: AudioParam, value: number, lag = 0.15) =>

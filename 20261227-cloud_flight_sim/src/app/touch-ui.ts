@@ -160,7 +160,7 @@ export class TouchInterface extends Interface {
   override fail(text: string, advice?: string, details?: string[]) {
     super.fail(text, advice ?? 'Tap to reload.', details);
     // On an iPhone, there are no clicks on what is not a button.
-    if (!advice) addEventListener('pointerdown', () => location.reload());
+    addEventListener('pointerdown', () => location.reload());
   }
 
   /** The buttons and the menu show most of it. */

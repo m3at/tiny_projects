@@ -179,7 +179,7 @@ body.flying::before {
 
   /* Side by side where there is room. */
   & fieldset:is([name="clock"], [name="sound"]) {
-    flex: 1 1 270px;
+    flex: 1 1 240px;
   }
 
   & legend {

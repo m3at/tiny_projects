@@ -53,6 +53,19 @@ export const drawingTo = (
   colorAttachments: views.map((view) => ({ view, clearValue, loadOp: 'clear', storeOp: 'store' })),
 });
 
+let era = 0;
+/** Bytes that make a browser look for what is no longer in use. As nobody writes to them, they cost nothing. */
+const LITTER = 64e6;
+
+/**
+ * Lets go of all bind groups after textures were destroyed. In Safari, those take up memory until the garbage
+ * collector has found every bind group that they were in, which it is in no hurry to do.
+ */
+export function forgetGroups() {
+  // The build would drop a buffer without any use.
+  era += new ArrayBuffer(LITTER).byteLength;
+}
+
 /**
  * A pipeline that compiles in the background, together with its bind groups. Bindings are resolved
  * by name, so call sites never deal with binding indices.
@@ -62,6 +75,7 @@ class Program<Pipeline extends GPUComputePipeline | GPURenderPipeline> {
   readonly #bindings: Binding[];
   readonly #label: string;
   readonly #cache: { key: GPUBindingResource[]; group: GPUBindGroup }[] = [];
+  #era = 0;
   #pipeline?: Pipeline;
   #layout?: GPUBindGroupLayout;
 
@@ -87,6 +101,8 @@ class Program<Pipeline extends GPUComputePipeline | GPURenderPipeline> {
       if (!resource) throw new Error(`${this.#label}: missing resource "${name}"`);
       return resource;
     });
+    if (this.#era !== era) this.#cache.length = 0;
+    this.#era = era;
     const hit = this.#cache.find((c) => c.key.every((r, i) => r === key[i]));
     if (hit) return hit.group;
     const group = this.#device.createBindGroup({

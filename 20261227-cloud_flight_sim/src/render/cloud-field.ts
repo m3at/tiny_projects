@@ -40,7 +40,7 @@ export class CloudField {
     this.#generateBricks = new BrickBuffer(device, LEVELS);
     this.#lightBricks = new BrickBuffer(device, LEVELS);
 
-    this.#clipOut = createVolume(device, Array(3).fill(CLIP_SIZE));
+    this.#clipOut = createVolume(device, Array(3).fill(CLIP_SIZE), 'rgba8unorm');
     this.#lightOut = createVolume(device, Array(3).fill(LIGHT_SIZE));
     this.views = {
       clipField: this.#clipOut,
@@ -74,7 +74,7 @@ export class CloudField {
     if (generated.some((batch) => batch.length > 0)) {
       const parts: Part[] = [];
       this.#generateBricks.upload(generated, (count, bricks) => {
-        const bound = { ...resources, volumeOut: this.#clipOut, bricks };
+        const bound = { ...resources, clipOut: this.#clipOut, bricks };
         parts.push((pass) => {
           this.#generate.dispatch(pass, bound, (count * BRICK) / 8, BRICK / 8);
         });

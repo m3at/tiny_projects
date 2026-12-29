@@ -57,6 +57,8 @@ const WARNING = 1.5;
 const HINT_SECONDS = 10;
 /** Milliseconds after which the flight begins even if some effects are not ready. */
 const PATIENCE = 12000;
+/** Milliseconds after which a page that was out of sight has noticed all that happened meanwhile. */
+const BACK = 3000;
 const RETRIED = 'retried';
 /** Whether the page has started again with less, which it remembers while its tab is open, where browsers let it. */
 function retried(now = false) {
@@ -102,10 +104,21 @@ async function start({ settings, quality: usual, ui, input, invite, run }: Page)
   /** What it was doing, in case it fails. */
   let stage = 'preparing';
   const { lighter } = usual;
-  const quality = (retried() && lighter) || usual;
+  let quality = (retried() && lighter) || usual;
+  // Phones take the GPU away from pages that nobody sees, which is no reason to go on with less.
+  let shown = Number.NEGATIVE_INFINITY;
+  document.addEventListener('visibilitychange', () => {
+    shown = performance.now();
+    if (!running && !document.hidden) location.reload();
+  });
   void device.lost.then(({ message }) => {
     running = false;
     sound.suspend();
+    if (document.hidden) return;
+    if (performance.now() - shown < BACK) {
+      location.reload();
+      return;
+    }
     if (lighter && !retried() && retried(true)) {
       location.reload();
       return;
@@ -133,7 +146,7 @@ async function start({ settings, quality: usual, ui, input, invite, run }: Page)
   let waiting = false;
   let paused = false;
   let lostController = false;
-  const autoDetail = new AutoDetail(DETAIL_SCALE.auto, quality.budget);
+  let autoDetail = new AutoDetail(DETAIL_SCALE.auto, quality.budget);
   let spin = 0;
   /** Seconds for which the player has flown. */
   let flown = 0;
@@ -635,6 +648,11 @@ async function start({ settings, quality: usual, ui, input, invite, run }: Page)
     if (compiled && settings.detail === 'auto') {
       const highest = Math.min(quality.density.scene, devicePixelRatio);
       if (autoDetail.update(sinceLast, renderer.recorder.total(), highest)) resize();
+      if (autoDetail.exhausted && lighter && quality !== lighter) {
+        quality = lighter;
+        autoDetail = new AutoDetail(DETAIL_SCALE.auto, quality.budget);
+        resize();
+      }
     }
 
     const { speed, altitude } = instruments(craft);
@@ -655,6 +673,8 @@ async function start({ settings, quality: usual, ui, input, invite, run }: Page)
 export const launch = (page: Page) =>
   start(page).catch((error: Error) => {
     console.error(error);
-    if (error instanceof GpuUnavailable) page.ui.fail('Cloud Flight needs WebGPU.', page.advice);
-    else page.ui.fail('Cloud Flight could not start.', undefined, [String(error), ...report]);
+    if (error instanceof GpuUnavailable) {
+      const advice = navigator.gpu ? 'This browser has none for this graphics chip.' : page.advice;
+      page.ui.fail('Cloud Flight needs WebGPU.', advice);
+    } else page.ui.fail('Cloud Flight could not start.', undefined, [String(error), ...report]);
   });

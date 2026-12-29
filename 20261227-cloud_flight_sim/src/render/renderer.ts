@@ -3,6 +3,7 @@ import {
   compiled,
   drawingTo,
   effort,
+  forgetGroups,
   pipelinesReady,
   RasterPipeline,
   type Resources,
@@ -243,8 +244,11 @@ export class Renderer {
     }
     if (this.#output.join() !== output.join()) {
       this.#output = output;
-      this.#targets?.destroy();
-      this.#targets = undefined;
+      if (this.#targets) {
+        this.#targets.destroy();
+        this.#targets = undefined;
+        forgetGroups();
+      }
       this.#settled = 0;
     }
     // Nothing has been drawn at a resolution that is given up at once.
@@ -389,6 +393,7 @@ export class Renderer {
     ]);
     // What was baked with them would hold up the first frames of the flight.
     await this.#device.queue.onSubmittedWorkDone();
+    forgetGroups();
     this.#finished = true;
     if (early) this.rest = this.#compileInTurn(later);
   }
@@ -640,8 +645,11 @@ export class Renderer {
     recorder.submit();
     readProbe();
     countTrees();
-    this.#carried?.destroy();
-    this.#carried = undefined;
+    if (this.#carried) {
+      this.#carried.destroy();
+      this.#carried = undefined;
+      forgetGroups();
+    }
 
     this.#previous = { ...view, position: [...view.position] };
     this.clock.index++;

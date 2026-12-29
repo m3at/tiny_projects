@@ -21,8 +21,13 @@ const LATE = 0.021;
 const GAP = 0.25;
 /** Share of late frames that calls for less work. */
 const TOLERATED = 0.02;
-/** Share that is no accident. */
+/** Share that is no accident, and that of a screen that does not refresh any sooner. */
 const MANY = 0.2;
+const ALL = 0.9;
+/** Seconds between frames above which it is not a browser that saves power. */
+const SLOW = 0.04;
+/** What less resolution has to bring the time between frames down to, as a share, to be of any use. */
+const USEFUL = 0.93;
 const LOWEST = 0.6;
 /** Shares of the normal resolution at which the density of what is made of triangles falls, and is restored. */
 const COARSE = [0.8, 0.95] as const;
@@ -31,12 +36,15 @@ const COARSE = [0.8, 0.95] as const;
  * Chooses the internal resolution, so that no frame is missed. GPU time tells early when a view gets too
  * demanding. But it does not include what other programs ask of the GPU, so frames that arrive late count,
  * too. And a GPU with time to spare slows its clock, so easy frames take longer than they need to. Where that
- * leaves nothing to learn from GPU time, or it is unknown, only late frames count.
+ * leaves nothing to learn from GPU time, or it is unknown, only late frames count. Browsers that save power
+ * show 30 frames per second at any resolution, so what does not help is taken back.
  */
 export class AutoDetail {
   scale: number;
   /** Whether to draw what is made of triangles with fewer pixels, too. It does not depend on `scale`. */
   coarse = false;
+  /** Even at the lowest resolution, many frames are late. */
+  exhausted = false;
   readonly #normal: number;
   readonly #budget: Quality['budget'];
   #ms = 0;
@@ -50,6 +58,13 @@ export class AutoDetail {
   #caution = 1;
   #window = { time: 0, frames: 0, late: 0 };
   #wasLate = false;
+  /** Seconds after which a frame is late on this screen. */
+  #limit = LATE;
+  /** Seconds between frames, and what they were at the normal resolution when that got too much. */
+  #interval = 0;
+  #first = 0;
+  /** Share of the frames that were late. */
+  #share = 0;
 
   constructor(scale: number, budget: Quality['budget']) {
     this.#budget = budget;
@@ -78,7 +93,7 @@ export class AutoDetail {
 
     const before = this.scale;
     if (this.#isLate(seconds, blind)) {
-      this.#lower(0.88, PAUSE.afterLateness);
+      this.#catchUp();
     } else if (this.#high >= FRAMES && this.#since > SETTLE) {
       this.#lower(clamp(Math.sqrt(aim / soon), 0.9, 0.97), PAUSE.afterLoad);
     } else if (this.#rest <= 0 && this.#hasRoom(ms)) {
@@ -100,13 +115,30 @@ export class AutoDetail {
     const count = this.#window;
     count.time += seconds;
     count.frames++;
-    if (seconds > LATE) count.late++;
+    if (seconds > this.#limit) count.late++;
     if (count.time < WINDOW) return false;
-    const late = count.late > count.frames * TOLERATED;
-    const again = late && (this.#wasLate || (blind && count.late > count.frames * MANY));
+    this.#interval = count.time / count.frames;
+    this.#share = count.late / count.frames;
+    if (this.#interval < LATE) this.#limit = LATE;
+    const late = this.#share > TOLERATED;
+    const again = late && (this.#wasLate || (blind && this.#share > MANY));
     this.#wasLate = late;
     this.#window = { time: 0, frames: 0, late: 0 };
     return again;
+  }
+
+  /** Lowers the resolution because of late frames, as far as that helps. */
+  #catchUp() {
+    const all = this.#share > ALL;
+    if (this.scale >= this.#normal) this.#first = this.#interval;
+    if (this.scale > LOWEST) {
+      this.#lower(all ? 0.75 : 0.88, PAUSE.afterLateness);
+    } else if (all && this.#interval < SLOW && this.#interval > this.#first * USEFUL) {
+      this.#limit = this.#interval * 1.25;
+      this.scale = this.#normal;
+    } else {
+      this.exhausted = this.#share > MANY;
+    }
   }
 
   #hasRoom(ms: number) {

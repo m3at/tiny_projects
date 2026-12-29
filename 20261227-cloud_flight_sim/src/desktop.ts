@@ -2,7 +2,7 @@ import { DesktopInterface } from './app/desktop-ui.ts';
 import { Input } from './app/input.ts';
 import { parseSettings } from './app/settings.ts';
 import { launch, type PageCommand } from './game.ts';
-import { DESKTOP, MOBILE } from './render/quality.ts';
+import { DESKTOP } from './render/quality.ts';
 import { MODELS } from './sim/airframe.ts';
 
 const settings = parseSettings(location.search);
@@ -40,9 +40,11 @@ input.onConnection = (state) => {
   else ui.say('Controller not recognised. Keys still work.', 5000);
 };
 
-/** Phones that ask for desktop pages, as tablets do by themselves, have no faster GPU for it. */
-const quality = matchMedia('(pointer: coarse)').matches ? MOBILE : DESKTOP;
-launch({
-  ...{ settings, quality, ui, input, run },
-  advice: 'Update your browser, then reload.',
-});
+// iPads always ask for the page for computers, and other phones and tablets may do so.
+if (matchMedia('(pointer: coarse)').matches) location.replace(`mobile.html${location.search}`);
+else {
+  launch({
+    ...{ settings, quality: DESKTOP, ui, input, run },
+    advice: 'Update your browser, then reload.',
+  });
+}

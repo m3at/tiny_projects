@@ -2,6 +2,8 @@
 // on a flat base, hashed from its grid cell, so the field is infinite and any brick can be
 // regenerated in isolation.
 
+var clipOut: texture_storage_3d<rgba8unorm, write>;
+
 const BRICK = 16u;
 // Direction of the wind, as in renderer.ts.
 const WIND = vec2f(0.9436, 0.3312);
@@ -164,6 +166,7 @@ fn generate(@builtin(global_invocation_id) id: vec3u) {
     let d = max(e.distance + e.amplitude * (ENVELOPE_REACH - relief) - DETAIL_AMPLITUDE * 0.05, base - p.y);
     let blur = voxel * 0.7 + 24.0;
     let density = smoothstep(-blur * 0.5, blur, -d) * coreDensity(d, e.amplitude);
-    textureStore(volumeOut, vec3u(texel, first + i), vec4f(e.distance, density, e.amplitude, p.y - base));
+    let field = vec4f(e.distance, density, e.amplitude, p.y - base);
+    textureStore(clipOut, vec3u(texel, first + i), packClip(field, brick.level));
   }
 }

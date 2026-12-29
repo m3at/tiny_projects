@@ -5,7 +5,7 @@
 // twice the voxel size of the last, stacked along the height axis of one 3D texture. Horizontal
 // addressing wraps, so moving only refreshes the bricks that enter a level.
 //   clipField: r = signed distance to what the billows never leave (m), g = mean density,
-//              b = billow amplitude (m), a = height above the condensation level (m)
+//              b = billow amplitude (m), a = height above the condensation level (m), see `packClip`
 //   lightField: r = optical depth to the sun, g = to the zenith, b = to the ground
 
 var clipField: texture_3d<f32>;
@@ -66,8 +66,18 @@ fn stackedCoord(xz: vec2f, height: f32, level: u32, size: f32, voxel0: f32) -> v
 
 fn clipAt(c: vec3f, level: u32) -> vec3f { return stackedCoord(c.xz, c.y, level, CLIP_SIZE, VOXEL); }
 
+// Eight bits are enough for each value in the range that matters: phones have little memory for a page.
+// Heights only matter near the condensation level, but have to grow evenly from one voxel to the next.
+const CLIP_RANGE = vec4f(1640.0, 1.0, 510.0, 510.0);
+const CLIP_LEAST = vec4f(-840.0, 0.0, 0.0, -300.0);
+
+fn clipRange(level: u32) -> vec4f { return vec4f(CLIP_RANGE.xyz, CLIP_RANGE.w * max(f32(1u << level) * 0.5, 1.0)); }
+fn clipLeast(level: u32) -> vec4f { return vec4f(CLIP_LEAST.xyz, CLIP_LEAST.w * max(f32(1u << level) * 0.5, 1.0)); }
+
+fn packClip(field: vec4f, level: u32) -> vec4f { return (field - clipLeast(level)) / clipRange(level); }
+
 fn sampleClip(c: vec3f, level: u32) -> vec4f {
-  return textureSampleLevel(clipField, linearRepeat, clipAt(c, level), 0.0);
+  return textureSampleLevel(clipField, linearRepeat, clipAt(c, level), 0.0) * clipRange(level) + clipLeast(level);
 }
 
 fn meanDensity(c: vec3f, level: u32) -> f32 {
