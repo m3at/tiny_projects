@@ -656,5 +656,5 @@ export const launch = (page: Page) =>
   start(page).catch((error: Error) => {
     console.error(error);
     if (error instanceof GpuUnavailable) page.ui.fail('Cloud Flight needs WebGPU.', page.advice);
-    else page.ui.fail('Cloud Flight could not start.');
+    else page.ui.fail('Cloud Flight could not start.', undefined, [String(error), ...report]);
   });

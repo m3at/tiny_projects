@@ -124,7 +124,9 @@ export class AircraftRenderer {
     this.#device = device;
     this.#model = this.#load('propeller');
     // Building a mesh takes long enough to be felt when switching aircraft in flight.
-    for (const name of MODELS) requestIdleCallback(() => this.#load(name));
+    // Safari cannot tell when it is idle.
+    const later = globalThis.requestIdleCallback ?? setTimeout;
+    for (const name of MODELS) later(() => this.#load(name));
     this.#uniform = new Uniform(device, aircraftShader, 'Aircraft');
     this.#mirrored = this.#uniform.another();
     this.views = {

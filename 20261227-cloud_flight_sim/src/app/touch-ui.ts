@@ -159,7 +159,8 @@ export class TouchInterface extends Interface {
   /** Full screen has no button to load the page again. */
   override fail(text: string, advice?: string, details?: string[]) {
     super.fail(text, advice ?? 'Tap to reload.', details);
-    if (!advice) addEventListener('click', () => location.reload());
+    // On an iPhone, there are no clicks on what is not a button.
+    if (!advice) addEventListener('pointerdown', () => location.reload());
   }
 
   /** The buttons and the menu show most of it. */
