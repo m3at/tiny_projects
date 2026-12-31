@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#05070c" />
+    <meta name="description" content="A quiet ride up a space elevator, from the sea to geostationary orbit." />
+    <title>The Thread</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23070b14'/><circle cx='16' cy='44' r='21' fill='%233f7fc0'/><path d='M16 2v22' stroke='%23ffc98a' stroke-width='1.6'/><circle cx='16' cy='12' r='2.6' fill='%23fff1dc'/></svg>" />
+    <link rel="stylesheet" href="/src/app/style.css" />
+  </head>
+  <body class="loading">
+    <canvas id="view" tabindex="0" aria-label="The view. Drag to look around."></canvas>
+    <div id="veil"></div>
+
+    <div id="descent" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"></div>
+
+    <main id="opening">
+      <h1>The Thread</h1>
+      <p id="state" role="status">Gathering the sea and the sky</p>
+      <button id="begin" type="button" disabled>Begin</button>
+      <p class="fine">Twelve minutes, with sound. Look around as you like.</p>
+    </main>
+
+    <p id="words" aria-live="polite"></p>
+    <p id="title" aria-hidden="true"></p>
+
+    <aside id="place" aria-label="Where we are">
+      <output id="altitude" aria-live="off"></output>
+      <output id="moment" aria-live="off"></output>
+    </aside>
+
+    <div id="line">
+      <ol id="marks"></ol>
+      <input id="height" type="range" min="0" max="1" step="0.0005" aria-label="Height on the ribbon" />
+    </div>
+
+    <div id="hours">
+      <div id="places"></div>
+      <label for="hour">Hour of the day</label>
+      <input id="hour" type="range" min="0" max="24" step="0.01" />
+    </div>
+
+    <nav id="controls" aria-label="Controls">
+      <button id="play" type="button">Pause</button>
+      <button id="mode" type="button">Leave the film</button>
+      <button id="sound" type="button" aria-pressed="true">Sound on</button>
+      <button id="help" type="button" aria-expanded="false" aria-controls="keys">Keys</button>
+    </nav>
+    <dl id="keys" hidden></dl>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

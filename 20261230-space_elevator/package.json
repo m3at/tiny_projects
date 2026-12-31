@@ -1,0 +1,27 @@
+{
+  "name": "space-elevator",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "check": "tsc && biome check . && vitest run",
+    "format": "biome check --write .",
+    "test": "vitest",
+    "models": "for thing in climber port space station; do blender --background --python-exit-code 1 --python tools/blender/$thing.py || exit 1; done",
+    "safari": "swift tools/safari.swift",
+    "sheet": "node tools/sheet.ts",
+    "shot": "node tools/shot.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^26.6.12",
+    "@webgpu/types": "^0.1.74",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

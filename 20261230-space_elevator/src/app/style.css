@@ -1,0 +1,525 @@
+@font-face {
+  font-family: Newsreader;
+  src: url("../../assets/newsreader.woff2") format("woff2");
+  font-weight: 200 400;
+}
+
+:root {
+  --ink: #f6f0e6;
+  --margin: clamp(20px, 3.2vw, 52px);
+  --slow: 1.6s cubic-bezier(0.3, 0, 0.2, 1);
+  font:
+    300 16px / 1.45 Newsreader,
+    Georgia,
+    serif;
+  font-optical-sizing: auto;
+  font-feature-settings: "lnum", "kern", "liga";
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+html,
+body {
+  height: 100%;
+  background: #05070c;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+}
+canvas:active {
+  cursor: grabbing;
+}
+.idle canvas {
+  cursor: none;
+}
+
+#veil {
+  position: fixed;
+  inset: 0;
+  background: #05070c;
+  pointer-events: none;
+  transition: opacity 3s ease;
+}
+body:not(.loading) #veil {
+  opacity: 0;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 8px 0;
+  opacity: 0.75;
+  transition: opacity 0.3s;
+}
+button:hover:enabled,
+button:focus-visible {
+  opacity: 1;
+}
+:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--ink) 60%, transparent);
+  outline-offset: 6px;
+  border-radius: 1px;
+}
+
+/* While loading, the ribbon comes down to where the first picture has it */
+#descent {
+  position: fixed;
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 29vh;
+  transform: scaleY(var(--done, 0));
+  transform-origin: top;
+  background: linear-gradient(#fff3df, #ffe2b8 70%, #ff8a4c 94%, #d8431a00);
+  transition:
+    transform 0.7s cubic-bezier(0.2, 0, 0.2, 1),
+    opacity 2.5s 0.6s;
+  pointer-events: none;
+}
+.ready #descent {
+  opacity: 0;
+}
+
+/* The opening */
+#opening {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  text-shadow: 0 0 40px #0008;
+  transition:
+    opacity 1.4s ease,
+    visibility 0s 1.4s;
+}
+.begun #opening {
+  opacity: 0;
+  visibility: hidden;
+}
+#opening h1,
+#title {
+  font-weight: 200;
+  font-size: clamp(52px, 9.4vw, 148px);
+  line-height: 1;
+  letter-spacing: -0.022em;
+}
+#state {
+  min-height: 1.5em;
+  opacity: 0.7;
+  font-size: 19px;
+  margin-top: 14px;
+  transition: opacity 0.8s;
+}
+#begin {
+  font-size: 25px;
+  padding: 10px 30px 12px;
+  margin-top: -40px;
+  opacity: 0;
+  pointer-events: none;
+  position: relative;
+  transition: opacity 0.8s 0.3s;
+}
+#begin::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 1px;
+  height: 0;
+  background: #ffcf96;
+  transform-origin: top;
+}
+#begin:enabled {
+  opacity: 0.95;
+  pointer-events: auto;
+}
+#begin::before {
+  content: "";
+  position: absolute;
+  left: 30px;
+  right: 30px;
+  bottom: 9px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #ffcf96, transparent);
+  transform: scaleX(0.45);
+  transition: transform 0.6s cubic-bezier(0.2, 0, 0, 1);
+}
+#begin:hover::before,
+#begin:focus-visible::before {
+  transform: scaleX(1);
+}
+#begin:enabled ~ .fine {
+  opacity: 0.55;
+}
+.ready #state {
+  opacity: 0;
+}
+.fine {
+  font-size: 16px;
+  opacity: 0;
+  transition: opacity 0.8s 0.6s;
+}
+
+/* Words of the film */
+#words,
+#title {
+  position: fixed;
+  left: 0;
+  right: 0;
+  padding: 0 var(--margin);
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--slow);
+  text-wrap: balance;
+}
+#words {
+  bottom: max(11vh, 84px);
+  font-size: clamp(20px, 1.9vw, 30px);
+  line-height: 1.3;
+  text-shadow:
+    0 0 18px #000b,
+    0 0 3px #0006;
+}
+#title {
+  top: 50%;
+  transform: translateY(-50%);
+  text-shadow: 0 0 60px #0007;
+}
+#words.on,
+#title.on {
+  opacity: 1;
+}
+
+/* Where and when */
+#place {
+  position: fixed;
+  left: var(--margin);
+  bottom: var(--margin);
+  display: grid;
+  pointer-events: none;
+  text-shadow:
+    0 0 14px #0009,
+    0 0 2px #0006;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+#altitude {
+  font-size: clamp(26px, 2.5vw, 38px);
+  font-weight: 200;
+  line-height: 1.1;
+}
+#moment {
+  font-size: 16px;
+  opacity: 0.8;
+}
+
+/* The ribbon as a control: the same line as in the picture */
+#line {
+  position: fixed;
+  right: calc(var(--margin) - 6px);
+  top: 13vh;
+  bottom: 13vh;
+  width: 30px;
+}
+#line::before {
+  content: "";
+  position: absolute;
+  right: 14px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(#f6f0e600, #f6f0e6a0 6%, #f6f0e6a0 96%, #f6f0e600);
+}
+#height {
+  position: absolute;
+  inset: 0;
+  width: 30px;
+  height: 100%;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+#marks {
+  list-style: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#marks li {
+  position: absolute;
+  right: 32px;
+  transform: translateY(50%);
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.5s;
+  text-shadow:
+    0 0 10px #000a,
+    0 0 2px #0008;
+}
+#marks li::after {
+  content: "";
+  position: absolute;
+  right: -20px;
+  top: 50%;
+  width: 6px;
+  height: 1px;
+  background: var(--ink);
+}
+#line:hover li,
+#line:focus-within li,
+.free #marks li {
+  opacity: 0.85;
+}
+
+#hours {
+  position: fixed;
+  bottom: calc(var(--margin) + 34px);
+  left: 50%;
+  translate: -50% 0;
+  width: min(420px, 44vw);
+  text-align: center;
+  font-size: 15px;
+  text-shadow: 0 0 10px #000a;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.6s,
+    visibility 0s 0.6s;
+}
+.free #hours {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.6s;
+}
+.reading :is(#words, #title) {
+  opacity: 0;
+}
+.free #words {
+  opacity: 0;
+}
+#places {
+  display: flex;
+  justify-content: center;
+  gap: 26px;
+  margin-bottom: 10px;
+  font-size: 16px;
+}
+#hour {
+  width: 100%;
+  appearance: none;
+  background: none;
+  height: 28px;
+  cursor: pointer;
+  display: block;
+}
+#hour::-webkit-slider-runnable-track {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    #39507f,
+    #39507f 20%,
+    #ffb676 26%,
+    #fff3dc 50%,
+    #ffa45e 74%,
+    #39507f 80%,
+    #39507f
+  );
+}
+#hour::-moz-range-track {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    #39507f,
+    #39507f 20%,
+    #ffb676 26%,
+    #fff3dc 50%,
+    #ffa45e 74%,
+    #39507f 80%,
+    #39507f
+  );
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 0;
+  background: #fff1dc;
+  box-shadow: 0 0 12px 2px #ffc98a90;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 0;
+  background: #fff1dc;
+  box-shadow: 0 0 12px 2px #ffc98a90;
+}
+#hour::-webkit-slider-thumb {
+  margin-top: -5px;
+}
+#height::-webkit-slider-runnable-track {
+  background: none;
+}
+#height::-moz-range-track {
+  background: none;
+}
+
+#controls {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--margin) - 10px);
+  translate: -50% 0;
+  display: flex;
+  gap: 30px;
+  font-size: 16px;
+  text-shadow:
+    0 0 10px #000a,
+    0 0 2px #0008;
+  white-space: nowrap;
+}
+#keys {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--margin) + 96px);
+  translate: -50% 0;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 3px 26px;
+  padding: 22px 30px;
+  background: #070b14d0;
+  border-radius: 3px;
+}
+#keys[hidden] {
+  display: none;
+}
+#keys dt {
+  text-align: right;
+  opacity: 0.65;
+}
+
+/* A little shade for the words, only while there are some */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background:
+    linear-gradient(transparent 55%, #0208149c),
+    linear-gradient(90deg, transparent calc(100% - 300px), #02081480);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s;
+}
+.begun:not(.idle, .still)::after {
+  opacity: 0.85;
+}
+#place,
+#line,
+#hours,
+#controls,
+#keys,
+#words {
+  z-index: 1;
+}
+
+/* Nothing but the picture, unless someone reaches for it */
+#place,
+#line,
+#controls {
+  transition: opacity 0.9s;
+}
+body:not(.begun) :is(#place, #line, #controls),
+.idle:not(.free) :is(#line, #controls),
+.still :is(#place, #line, #controls) {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Nor in the way of someone who uses Tab */
+body:not(.begun) :is(#place, #line, #controls),
+.still :is(#place, #line, #hours, #controls) {
+  visibility: hidden;
+}
+.idle:not(.free) #place:not(.fresh) {
+  opacity: 0;
+}
+.idle.free :is(#line, #hours, #controls, #place) {
+  opacity: 0.35;
+}
+
+@media (max-width: 760px) {
+  #place {
+    bottom: calc(var(--margin) + 44px);
+  }
+  #words {
+    bottom: 22vh;
+  }
+  #controls {
+    gap: 20px;
+  }
+  #hours {
+    bottom: calc(var(--margin) + 104px);
+    width: 60vw;
+  }
+}
+@media (max-height: 480px) {
+  #controls,
+  #hours {
+    left: 57%;
+  }
+  #words {
+    bottom: 76px;
+  }
+}
+@media (max-height: 420px) and (max-width: 640px) {
+  #place,
+  #marks {
+    display: none;
+  }
+}
+@media (orientation: portrait) {
+  #line {
+    top: 9vh;
+    bottom: 36vh;
+  }
+}
+@media (pointer: coarse) {
+  #help {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01s !important;
+  }
+}

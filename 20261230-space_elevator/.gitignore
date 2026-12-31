@@ -1,0 +1,8 @@
+node_modules
+dist
+shots
+data
+# Made by `pnpm models`
+assets/things
+pnpm-lock.yaml
+.DS_Store
